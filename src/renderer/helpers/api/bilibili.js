@@ -18,6 +18,7 @@ const PLAYER_V2_WBI_URL = `${BILI_API}/x/player/wbi/v2`
 const VIDEOSHOT_URL = `${BILI_API}/x/player/videoshot`
 const RELATED_URL = `${BILI_API}/x/web-interface/archive/related`
 const TAGS_URL = `${BILI_API}/x/web-interface/view/detail/tag`
+const DM_VIEW_URL = `${BILI_API}/x/v2/dm/view`
 const DM_SEG_URL = `${BILI_API}/x/v2/dm/web/seg.so`
 const DM_SEG_WBI_URL = `${BILI_API}/x/v2/dm/wbi/web/seg.so`
 const DM_XML_URL = `${BILI_API}/x/v1/dm/list.so`
@@ -1571,6 +1572,17 @@ function formatVttTimestamp(seconds) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${s.toFixed(3).padStart(6, '0')}`
 }
 
+function escapeVttText(text) {
+  return String(text)
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\r', '\n')
+    .replaceAll(/\n{2,}/g, '\n')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('-->', '--\u200B>')
+}
+
 function bccToVtt(bccJson) {
   const body = bccJson?.body
   if (!Array.isArray(body) || body.length === 0) return ''
@@ -1578,9 +1590,12 @@ function bccToVtt(bccJson) {
   const lines = ['WEBVTT', '']
   for (const cue of body) {
     if (cue.content == null || cue.content === '') continue
-    const from = formatVttTimestamp(cue.from)
-    const to = formatVttTimestamp(cue.to)
-    lines.push(`${from} --> ${to}`, String(cue.content), '')
+    const fromSec = Math.max(0, Number(cue.from) || 0)
+    const rawToSec = Number(cue.to)
+    const toSec = Number.isFinite(rawToSec) && rawToSec > fromSec ? rawToSec : fromSec + 0.1
+    const from = formatVttTimestamp(fromSec)
+    const to = formatVttTimestamp(toSec)
+    lines.push(`${from} --> ${to}`, escapeVttText(cue.content), '')
   }
   return lines.join('\n')
 }
@@ -1608,7 +1623,41 @@ function formatChapterTimestamp(seconds) {
 }
 
 /**
- * Fetch chapters (`view_points`) and subtitles (converted BCC -> WebVTT) from `/x/player/wbi/v2`.
+ * Fetch subtitle metadata from `/x/v2/dm/view` (returns signed `aisubtitle.hdslb.com` URLs
+ * for both creator and AI-generated subtitles even without login / SESSDATA).
+ * @param {number} aid
+ * @param {number | string} cid
+ * @returns {Promise<Array<object>>}
+ */
+async function fetchDmViewSubtitles(aid, cid) {
+  const url = `${DM_VIEW_URL}?type=1&oid=${encodeURIComponent(String(cid))}&pid=${encodeURIComponent(String(aid))}`
+  const cookieModes = hasUserSessdata() ? ['user', 'visitor', 'none'] : ['visitor', 'none']
+
+  for (const cookieMode of cookieModes) {
+    try {
+      const resp = await biliRequest(url, {
+        cookieMode,
+        responseType: 'json',
+        retryOnRiskControl: false,
+      })
+      if (resp.ok && resp.data && resp.data.code === 0) {
+        const list = resp.data.data?.subtitle?.subtitles
+        if (Array.isArray(list) && list.some(s => Boolean(s?.subtitle_url))) {
+          return list
+        }
+        return Array.isArray(list) ? list : []
+      }
+    } catch {
+      // Try next cookie mode
+    }
+  }
+  return []
+}
+
+/**
+ * Fetch chapters (`view_points`) and subtitles (converted BCC -> WebVTT) from `/x/player/wbi/v2`,
+ * falling back to `/x/v2/dm/view` for anonymous subtitle tracks when `/x/player/wbi/v2` omits
+ * subtitle URLs (`need_login_subtitle: true`).
  * @param {number | string} aid
  * @param {number | string} cid
  */
@@ -1618,19 +1667,24 @@ export async function getBilibiliPlayerV2(aid, cid) {
     return { chapters: [], captions: [], needLoginSubtitle: false }
   }
 
+  let data = {}
   const cookieMode = hasUserSessdata() ? 'user' : 'visitor'
-  const json = await biliWbiGet(
-    PLAYER_V2_WBI_URL,
-    () => ({
-      aid: String(resolvedAid),
-      cid: String(cid),
-      web_location: '1315873',
-      ...deviceForger.getDmImgParams(),
-    }),
-    { cookieMode }
-  )
+  try {
+    const json = await biliWbiGet(
+      PLAYER_V2_WBI_URL,
+      () => ({
+        aid: String(resolvedAid),
+        cid: String(cid),
+        web_location: '1315873',
+        ...deviceForger.getDmImgParams(),
+      }),
+      { cookieMode }
+    )
+    data = json.data || {}
+  } catch (err) {
+    console.warn('Failed to fetch Bilibili player/wbi/v2, will still try dm/view subtitles:', err)
+  }
 
-  const data = json.data || {}
   const chapters = (Array.isArray(data.view_points) ? data.view_points : []).map(vp => {
     const startSeconds = Number(vp.from) || 0
     return {
@@ -1642,13 +1696,22 @@ export async function getBilibiliPlayerV2(aid, cid) {
     }
   })
 
-  const subtitleList = Array.isArray(data.subtitle?.subtitles) ? data.subtitle.subtitles : []
+  let subtitleList = Array.isArray(data.subtitle?.subtitles) ? data.subtitle.subtitles : []
+  if (!subtitleList.some(sub => Boolean(sub?.subtitle_url))) {
+    const dmSubtitles = await fetchDmViewSubtitles(resolvedAid, cid)
+    if (dmSubtitles.some(sub => Boolean(sub?.subtitle_url))) {
+      subtitleList = dmSubtitles
+    }
+  }
+
   const captions = []
+  const seenUrls = new Set()
 
   await Promise.all(
     subtitleList.map(async (sub) => {
       const subUrl = fixUrl(sub.subtitle_url)
-      if (!subUrl) return
+      if (!subUrl || seenUrls.has(subUrl)) return
+      seenUrls.add(subUrl)
       try {
         const resp = await biliRequest(subUrl, {
           cookieMode: 'none',
@@ -1673,7 +1736,7 @@ export async function getBilibiliPlayerV2(aid, cid) {
   return {
     chapters,
     captions,
-    needLoginSubtitle: Boolean(data.need_login_subtitle),
+    needLoginSubtitle: Boolean(data.need_login_subtitle) && captions.length === 0,
   }
 }
 

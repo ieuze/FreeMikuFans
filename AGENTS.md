@@ -111,7 +111,7 @@ _scripts/
 | 视频信息 / 多 P / 合集 | `GET /x/web-interface/wbi/view?bvid=`（含 `pages[]`、`ugc_season`） |
 | 音视频流 | `GET /x/player/wbi/playurl`（WBI + `try_look=1` / `SESSDATA`） |
 | 弹幕 | 主：`GET /x/v2/dm/web/seg.so?type=1&oid={cid}&pid={aid}&segment_index={n}`（每段 6 分钟，Protobuf）；备：`wbi/web/seg.so` → `/x/v1/dm/list.so`（raw deflate XML） |
-| 字幕 & 章节 & 雪碧图 | `GET /x/player/wbi/v2`（`view_points` 格式化为 `M:SS` + BCC→WebVTT）；`GET /x/player/videoshot?index=1&bvid=` |
+| 字幕 & 章节 & 雪碧图 | `GET /x/player/wbi/v2`（`view_points` 格式化为 `M:SS` + BCC→WebVTT）；当匿名返回 `need_login_subtitle: true` 时自动回退 `GET /x/v2/dm/view?type=1&oid={cid}&pid={aid}` 免登录获取带签名 `aisubtitle.hdslb.com` 人工/AI 字幕；`GET /x/player/videoshot?index=1&bvid=` |
 | 评论 & 回复 | `GET /x/v2/reply/wbi/main`（**匿名必须零 Cookie**，否则被截断为 3 条）；`GET /x/v2/reply/reply`（`pn` 须在最后） |
 | 热门 & 推荐 | `GET /x/web-interface/popular`；`GET /x/web-interface/wbi/index/top/feed/rcmd`（递增 `fresh_idx`/`fresh_idx_1h`/`brush`/`fetch_row`，过滤 `goto === 'av' && bvid`） |
 | 排行榜 | `GET /x/web-interface/ranking/v2?rid={rid}&type=all` |
