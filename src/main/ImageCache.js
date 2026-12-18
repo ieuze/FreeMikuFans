@@ -71,3 +71,24 @@ export function extractExpiryTimestamp(headers) {
     return Math.trunc(Date.now() / 1000) + FALLBACK_MAX_AGE
   }
 }
+
+/**
+ * Returns required HTTP request headers for fetching an image via imagecache://
+ * (e.g. Referer for Bilibili's *.hdslb.com CDN, which returns 403 without it).
+ * @param {string} url
+ * @returns {Record<string, string>}
+ */
+export function getImageRequestHeaders(url) {
+  const parsed = URL.parse(url)
+  if (parsed !== null) {
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'hdslb.com' || host.endsWith('.hdslb.com')) {
+      return {
+        Referer: 'https://www.bilibili.com/',
+        Origin: 'https://www.bilibili.com'
+      }
+    }
+  }
+
+  return {}
+}

@@ -2,7 +2,7 @@ import packageDetails from '../package.json' with { type: 'json' }
 
 /** @satisfies {import('electron-builder').Configuration} */
 export default {
-  appId: `io.freetubeapp.${packageDetails.name}`,
+  appId: 'io.freemikufans.app',
   copyright: 'Copyleft © 2020-2026',
   // asar: false,
   // compression: 'store',
@@ -12,9 +12,9 @@ export default {
   },
   protocols: [
     {
-      name: 'FreeTube',
+      name: 'FreeMikuFans',
       schemes: [
-        'freetube'
+        'freemikufans'
       ]
     }
   ],
@@ -93,7 +93,7 @@ export default {
       '--socket=pulseaudio',
       '--share=network',
       '--own-name=org.mpris.MediaPlayer2.chromium.*',
-      '--own-name=org.mpris.MediaPlayer2.freetube',
+      '--own-name=org.mpris.MediaPlayer2.freemikufans',
       '--talk-name=org.freedesktop.PowerManagement',
       '--talk-name=org.freedesktop.ScreenSaver',
       '--talk-name=org.gnome.SessionManager',
@@ -110,10 +110,10 @@ export default {
     type: 'distribution',
     extendInfo: {
       CFBundleURLTypes: [
-        'freetube'
+        'freemikufans'
       ],
       CFBundleURLSchemes: [
-        'freetube'
+        'freemikufans'
       ],
 
       // Clear the default usage descriptions in the Info.plist file set by Electron that we don't need

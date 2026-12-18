@@ -1,22 +1,22 @@
 {
-  "name": "freetube",
-  "productName": "FreeTube",
-  "description": "A private YouTube client",
+  "name": "freemikufans",
+  "productName": "FreeMikuFans",
+  "description": "A private Bilibili client",
   "version": "0.26.1",
   "license": "AGPL-3.0-or-later",
   "main": "./dist/main.js",
   "private": true,
   "author": {
-    "name": "FreeTube Team",
+    "name": "FreeMikuFans Contributors",
     "email": "noreply@example.com",
-    "url": "https://github.com/FreeTubeApp/FreeTube"
+    "url": "https://github.com/ieuze/FreeMikuFans"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/FreeTubeApp/FreeTube.git"
+    "url": "git+https://github.com/ieuze/FreeMikuFans.git"
   },
   "bugs": {
-    "url": "https://github.com/FreeTubeApp/FreeTube/issues"
+    "url": "https://github.com/ieuze/FreeMikuFans/issues"
   },
   "scripts": {
     "build": "pnpm run pack && pnpm run build-release:x64",
@@ -29,8 +29,6 @@
     "debug": "node _scripts/dev-runner.js --remote-debug",
     "dev": "node _scripts/dev-runner.js",
     "dev:web": "node _scripts/dev-runner.js --web",
-    "get-instances": "node _scripts/getInstances.js",
-    "get-regions": "node _scripts/getRegions.mjs",
     "lint-all": "pnpm run \"/^(lint|lint-json)$/\"",
     "lint": "pnpm run \"/^(eslint-lint|lint-style)$/\"",
     "lint-fix": "pnpm run \"/^(eslint-lint|lint-style)-fix$/\"",
@@ -40,12 +38,11 @@
     "lint-style": "stylelint \"src/**/*.{css,scss}\"",
     "lint-style-fix": "stylelint --fix \"src/**/*.{css,scss}\"",
     "lint-yml": "eslint --config eslint.config.mjs \"**/*.yml\" \"**/*.yaml\"",
-    "pack": "pnpm run \"/^pack:(main|renderer|preload|botGuardScript)$/\" && node _scripts/injectAllowedPaths.mjs",
+    "pack": "pnpm run \"/^pack:(main|renderer|preload)$/\" && node _scripts/injectAllowedPaths.mjs",
     "pack:main": "webpack --mode=production --config-node-env=production --config _scripts/webpack.main.config.js",
     "pack:renderer": "webpack --mode=production --config-node-env=production --config _scripts/webpack.renderer.config.js",
     "pack:preload": "webpack --mode=production --config-node-env=production --config _scripts/webpack.preload.config.js",
     "pack:web": "webpack --mode=production --config-node-env=production --config _scripts/webpack.web.config.js",
-    "pack:botGuardScript": "webpack --config _scripts/webpack.botGuardScript.config.js",
     "checkforbadtemplates": "node _scripts/findMissingTemplates.mjs"
   },
   "dependencies": {
@@ -56,10 +53,8 @@
     "@fortawesome/vue-fontawesome": "^3.3.3",
     "@seald-io/nedb": "^4.1.2",
     "autolinker": "^4.1.5",
-    "bgutils-js": "^4.0.3",
     "dompurify": "^3.5.1",
     "electron-context-menu": "^5.1.0",
-    "googlevideo": "^5.2.0",
     "marked": "^18.4.1",
     "process": "^0.11.10",
     "shaka-player": "^5.3.7",
@@ -68,8 +63,7 @@
     "vue-i18n": "^11.4.27",
     "vue-observe-visibility": "^2.0.0-alpha.1",
     "vue-router": "^5.6.1",
-    "vuex": "^4.1.0",
-    "youtubei.js": "^18.3.0"
+    "vuex": "^4.1.0"
   },
   "devDependencies": {
     "@double-great/stylelint-a11y": "^3.8.4",

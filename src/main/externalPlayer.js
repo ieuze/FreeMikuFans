@@ -8,6 +8,7 @@ import { IpcChannels, UnsupportedPlayerActions } from '../constants'
 /**
  * @typedef ExternalPlayerPayload
  * @property {string | undefined | null} [videoId]
+ * @property {number | undefined | null} [page]
  * @property {string | undefined | null} [playlistId]
  * @property {number | undefined | null} [startTime]
  * @property {number | undefined | null} [playbackRate]
@@ -31,7 +32,35 @@ import { IpcChannels, UnsupportedPlayerActions } from '../constants'
  * @property {string | null} playlistLoop
  */
 
-const ID_REGEX = /^[\w-]+$/
+const BILI_VIDEO_ID_REGEX = /^(?:BV1[\dA-Za-z]{9}|av\d+)$/i
+const BILI_PLAYLIST_ID_REGEX = /^(season|series):(\d+):(\d+)$/
+
+/**
+ * @param {string} videoId
+ * @param {number | undefined | null} [page]
+ */
+function buildBilibiliVideoUrl(videoId, page) {
+  const baseUrl = `https://www.bilibili.com/video/${videoId}`
+  if (typeof page === 'number' && Number.isInteger(page) && page > 1) {
+    return `${baseUrl}?p=${page}`
+  }
+
+  return baseUrl
+}
+
+/**
+ * @param {string} playlistId
+ */
+function buildBilibiliPlaylistUrl(playlistId) {
+  const match = BILI_PLAYLIST_ID_REGEX.exec(playlistId)
+  if (!match) {
+    return null
+  }
+
+  const [, kind, mid, sid] = match
+  const endpoint = kind === 'season' ? 'collectiondetail' : 'seriesdetail'
+  return `https://space.bilibili.com/${mid}/channel/${endpoint}?sid=${sid}`
+}
 
 /** @type {Map<string, CmdArgs>} */
 const externalPlayerCmdArgs = new Map()
@@ -45,8 +74,8 @@ export async function handleOpenInExternalPlayer(event, payload) {
     return
   }
 
-  const hasValidVideoId = typeof payload.videoId === 'string' && payload.videoId.length === 11 && ID_REGEX.test(payload.videoId)
-  const hasValidPlaylistId = typeof payload.playlistId === 'string' && payload.playlistId.length > 2 && ID_REGEX.test(payload.playlistId)
+  const hasValidVideoId = typeof payload.videoId === 'string' && BILI_VIDEO_ID_REGEX.test(payload.videoId)
+  const hasValidPlaylistId = typeof payload.playlistId === 'string' && BILI_PLAYLIST_ID_REGEX.test(payload.playlistId)
 
   if (!hasValidVideoId && !hasValidPlaylistId) {
     return
@@ -92,12 +121,12 @@ export async function handleOpenInExternalPlayer(event, payload) {
   if (ignoreDefaultArgs) {
     if (hasValidPlaylistId && !hasValidVideoId) {
       if (typeof cmdArgs.playlistUrl === 'string') {
-        args.push(`${cmdArgs.playlistUrl}https://youtube.com/playlist?list=${payload.playlistId}`)
+        args.push(`${cmdArgs.playlistUrl}${buildBilibiliPlaylistUrl(payload.playlistId)}`)
       } else if (!ignoreWarnings) {
         unsupportedActions.push(UnsupportedPlayerActions.OPENING_PLAYLISTS)
       }
     } else if (hasValidVideoId) {
-      args.push(`${cmdArgs.videoUrl}https://www.youtube.com/watch?v=${payload.videoId}`)
+      args.push(`${cmdArgs.videoUrl}${buildBilibiliVideoUrl(payload.videoId, payload.page)}`)
     }
   } else {
     if (typeof payload.startTime === 'number' && payload.startTime > 0) {
@@ -162,10 +191,10 @@ export async function handleOpenInExternalPlayer(event, payload) {
       }
 
       // If the player supports opening playlists but not indexes, send only the video URL if an index is specified
-      if (cmdArgs.playlistIndex == null && typeof payload.playlistIndex === 'number') {
-        args.push(`${cmdArgs.videoUrl}https://youtube.com/watch?v=${payload.videoId}`)
+      if (cmdArgs.playlistIndex == null && typeof payload.playlistIndex === 'number' && hasValidVideoId) {
+        args.push(`${cmdArgs.videoUrl}${buildBilibiliVideoUrl(payload.videoId, payload.page)}`)
       } else {
-        args.push(`${cmdArgs.playlistUrl}https://youtube.com/playlist?list=${payload.playlistId}`)
+        args.push(`${cmdArgs.playlistUrl}${buildBilibiliPlaylistUrl(payload.playlistId)}`)
       }
     } else {
       if (hasValidPlaylistId && !ignoreWarnings) {
@@ -173,7 +202,7 @@ export async function handleOpenInExternalPlayer(event, payload) {
       }
 
       if (hasValidVideoId) {
-        args.push(`${cmdArgs.videoUrl}https://www.youtube.com/watch?v=${payload.videoId}`)
+        args.push(`${cmdArgs.videoUrl}${buildBilibiliVideoUrl(payload.videoId, payload.page)}`)
       }
     }
   }

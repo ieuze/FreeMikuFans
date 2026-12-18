@@ -46,18 +46,6 @@ export default {
     ipcRenderer.send(IpcChannels.DISABLE_PROXY)
   },
 
-  /**
-   * @param {string} authorization
-   * @param {string} url
-   */
-  setInvidiousAuthorization: (authorization, url) => {
-    ipcRenderer.send(IpcChannels.SET_INVIDIOUS_AUTHORIZATION, authorization, url)
-  },
-
-  clearInvidiousAuthorization: () => {
-    ipcRenderer.send(IpcChannels.SET_INVIDIOUS_AUTHORIZATION, null)
-  },
-
   startPowerSaveBlocker: () => {
     ipcRenderer.send(IpcChannels.START_POWER_SAVE_BLOCKER)
   },
@@ -101,30 +89,27 @@ export default {
   },
 
   /**
-   * @param {string} key
-   * @returns {Promise<ArrayBuffer>}
+   * @param {{
+   *   url: string,
+   *   method?: 'GET' | 'POST' | 'HEAD',
+   *   headers?: Record<string, string>,
+   *   body?: string,
+   *   responseType?: 'json' | 'text' | 'arrayBuffer',
+   *   inflateRaw?: boolean
+   * }} options
+   * @returns {Promise<{ ok: boolean, status: number, headers: Record<string, string>, data: any }>}
    */
-  playerCacheGet: (key) => {
-    return ipcRenderer.invoke(IpcChannels.PLAYER_CACHE_GET, key)
+  biliFetch: (options) => {
+    return ipcRenderer.invoke(IpcChannels.BILI_FETCH, options)
   },
 
   /**
-   * @param {string} key
-   * @param {ArrayBuffer} value
+   * Resolves a b23.tv short URL without following redirects.
+   * @param {string} url
+   * @returns {Promise<string | null>}
    */
-  playerCacheSet: async (key, value) => {
-    await ipcRenderer.invoke(IpcChannels.PLAYER_CACHE_SET, key, value)
-  },
-
-  /**
-   * @param {string} videoId
-   * @param {string} context
-   * @param {string} initialAttestationData
-   * @param {string} ytConfig
-   * @returns {Promise<string>}
-   */
-  generatePoToken: (videoId, context, initialAttestationData, ytConfig) => {
-    return ipcRenderer.invoke(IpcChannels.GENERATE_PO_TOKEN, videoId, context, initialAttestationData, ytConfig)
+  biliResolveRedirect: (url) => {
+    return ipcRenderer.invoke(IpcChannels.BILI_RESOLVE_REDIRECT, url)
   },
 
   chooseDefaultFolder: () => {

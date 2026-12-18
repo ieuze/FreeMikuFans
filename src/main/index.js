@@ -11,7 +11,6 @@ import {
   IpcChannels,
   DBActions,
   SyncEvents,
-  ABOUT_BITCOIN_ADDRESS,
   KeyboardShortcuts,
   SEARCH_CHAR_LIMIT,
   LIGHT_BASE_THEMES,
@@ -19,20 +18,27 @@ import {
   UI_SCALE,
 } from '../constants'
 import * as baseHandlers from '../datastores/handlers/base'
-import { extractExpiryTimestamp, ImageCache } from './ImageCache'
+import { extractExpiryTimestamp, getImageRequestHeaders, ImageCache } from './ImageCache'
 import { constants as fsConstants, existsSync } from 'fs'
 import asyncFs from 'fs/promises'
 import { promisify } from 'util'
-import { brotliDecompress } from 'zlib'
+import { brotliDecompress, inflateRawSync } from 'zlib'
 
 import contextMenu from 'electron-context-menu'
 
 import packageDetails from '../../package.json'
 import { handleOpenInExternalPlayer } from './externalPlayer'
-import { generatePoToken } from './poTokenGenerator'
-import { isFreeTubeUrl } from './utils'
+import {
+  isFreeTubeUrl,
+  isBilibiliWebRequestUrl,
+  parseAllowedBiliRedirectUrl,
+  parseAllowedBiliUrl,
+} from './utils'
 
 const brotliDecompressAsync = promisify(brotliDecompress)
+const hasCustomUserDataDir = process.argv.some(
+  arg => arg === '--user-data-dir' || arg.startsWith('--user-data-dir=')
+)
 
 if (process.argv.includes('--version')) {
   console.log(`v${packageDetails.version} Beta`) // eslint-disable-line no-console
@@ -41,6 +47,20 @@ if (process.argv.includes('--version')) {
   printHelp()
   app.exit()
 } else {
+  // Enforce FreeMikuFans app identity before single-instance lock & datastore initialization
+  app.setName(packageDetails.productName)
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('io.freemikufans.app')
+  }
+
+  // Safeguard: never overwrite explicit --user-data-dir, and never collide with %APPDATA%\FreeTube
+  if (!hasCustomUserDataDir) {
+    const currentUserData = app.getPath('userData')
+    if (path.basename(currentUserData).toLowerCase() === 'freetube') {
+      app.setPath('userData', path.join(app.getPath('appData'), 'FreeMikuFans'))
+    }
+  }
+
   // Only allow single instance of the application
   // Exit if we didn't get the lock, because another instance already has it
   if (process.env.NODE_ENV !== 'development' && !app.requestSingleInstanceLock()) {
@@ -90,9 +110,6 @@ function runApp() {
 
   const ROOT_APP_URL = process.env.NODE_ENV === 'development' ? 'http://localhost:9080/index.html' : 'app://bundle/index.html'
 
-  let backendPreference = 'local'
-  let backendFallback = true
-
   contextMenu({
     showSearchWithGoogle: false,
     showSaveImageAs: true,
@@ -118,8 +135,8 @@ function runApp() {
         }
       }
     ],
-    // only show the copy link entry for external links and the /playlist, /channel and /watch in-app URLs
-    // the /playlist, /channel and /watch in-app URLs get transformed to their equivalent YouTube or Invidious URLs
+    // only show the copy link entry for external links and the /playlist, /channel, /hashtag and /watch in-app URLs
+    // the in-app URLs get transformed to their equivalent Bilibili URLs
     append: (defaultActions, parameters, browserWindow) => {
       let visible = false
       const urlParts = parameters.linkURL.split('#')
@@ -127,12 +144,12 @@ function runApp() {
 
       if (parameters.linkURL.length > 0) {
         if (isInAppUrl) {
-          const path = urlParts[1]
+          const linkPath = urlParts[1]
 
-          if (path) {
-            visible = ['/channel', '/watch', '/hashtag', '/post'].some(p => path.startsWith(p)) ||
+          if (linkPath) {
+            visible = ['/channel', '/watch', '/hashtag'].some(p => linkPath.startsWith(p)) ||
               // Only show copy link entry for non user playlists
-              (path.startsWith('/playlist') && !/playlistType=user/.test(path))
+              (linkPath.startsWith('/playlist') && !/playlistType=user/.test(linkPath))
           }
         } else {
           visible = true
@@ -155,71 +172,51 @@ function runApp() {
         }
       }
 
-      const transformURL = (toYouTube) => {
-        let origin
-
-        if (toYouTube) {
-          origin = 'https://www.youtube.com'
-        } else {
-          origin = 'https://redirect.invidious.io'
-        }
-
-        const [path, query] = urlParts[1].split('?')
-        const [route, id] = path.split('/').filter(p => p)
+      const transformToBilibiliURL = () => {
+        const [linkPath, query] = urlParts[1].split('?')
+        const [route, id] = linkPath.split('/').filter(p => p)
 
         switch (route) {
-          case 'playlist':
-            return `${origin}/playlist?list=${id}`
-          case 'channel':
-            return `${origin}/channel/${id}`
-          case 'hashtag':
-            return `${origin}/hashtag/${id}`
-          case 'watch': {
-            let url
+          case 'playlist': {
+            if (typeof id === 'string') {
+              const seasonMatch = /^season:(\d+):(\d+)$/.exec(id)
+              if (seasonMatch) {
+                return `https://space.bilibili.com/${seasonMatch[1]}/channel/collectiondetail?sid=${seasonMatch[2]}`
+              }
 
-            if (toYouTube) {
-              url = new URL(`https://youtu.be/${id}`)
-            } else {
-              url = new URL(`https://redirect.invidious.io/watch?v=${id}`)
+              const seriesMatch = /^series:(\d+):(\d+)$/.exec(id)
+              if (seriesMatch) {
+                return `https://space.bilibili.com/${seriesMatch[1]}/channel/seriesdetail?sid=${seriesMatch[2]}`
+              }
             }
+            return null
+          }
+          case 'channel':
+            return `https://space.bilibili.com/${id}`
+          case 'hashtag':
+            return `https://search.bilibili.com/all?keyword=${encodeURIComponent(id)}`
+          case 'watch': {
+            const url = new URL(`https://www.bilibili.com/video/${id}`)
 
             if (query) {
               const params = new URLSearchParams(query)
-              const newParams = new URLSearchParams(url.search)
-              let hasParams = false
 
-              if (params.has('playlistId') && params.get('playlistType') !== 'user') {
-                newParams.set('list', params.get('playlistId'))
-                hasParams = true
+              if (params.has('p')) {
+                const pageNum = Number(params.get('p'))
+                if (Number.isInteger(pageNum) && pageNum > 1) {
+                  url.searchParams.set('p', String(pageNum))
+                }
               }
 
               if (params.has('timestamp')) {
-                newParams.set('t', params.get('timestamp'))
-                hasParams = true
-              }
-
-              if (hasParams) {
-                url.search = newParams.toString()
+                url.searchParams.set('t', params.get('timestamp'))
               }
             }
 
             return url.toString()
           }
-          case 'post': {
-            if (query) {
-              const authorId = new URLSearchParams(query).get('authorId')
-
-              if (authorId) {
-                if (toYouTube) {
-                  return `${origin}/channel/${authorId}/community?lb=${id}`
-                } else {
-                  return `${origin}/post/${id}?ucid=${authorId}`
-                }
-              }
-            }
-
-            return `${origin}/post/${id}`
-          }
+          default:
+            return null
         }
       }
 
@@ -234,17 +231,13 @@ function runApp() {
           }
         },
         {
-          label: 'Copy YouTube Link',
+          label: 'Copy Bilibili Link',
           visible: visible && isInAppUrl,
           click: async () => {
-            await copy(transformURL(true))
-          }
-        },
-        {
-          label: 'Copy Invidious Link',
-          visible: visible && isInAppUrl && (backendPreference === 'invidious' || backendFallback),
-          click: async () => {
-            await copy(transformURL(false))
+            const bilibiliUrl = transformToBilibiliURL()
+            if (bilibiliUrl) {
+              await copy(bilibiliUrl)
+            }
           }
         },
         // Only show search in new window for
@@ -320,19 +313,20 @@ function runApp() {
     app.commandLine.appendSwitch('disable-gpu')
   }
 
-  const PLAYER_CACHE_PATH = `${userDataPath}/player_cache`
+  // Skip OS protocol registration when launched with --user-data-dir (e.g. isolated E2E runs)
+  if (!hasCustomUserDataDir) {
+    // See: https://stackoverflow.com/questions/45570589/electron-protocol-handler-not-working-on-windows
+    // remove so we can register each time as we run the app.
+    app.removeAsDefaultProtocolClient('freemikufans')
 
-  // See: https://stackoverflow.com/questions/45570589/electron-protocol-handler-not-working-on-windows
-  // remove so we can register each time as we run the app.
-  app.removeAsDefaultProtocolClient('freetube')
-
-  // If we are running a non-packaged version of the app && on windows
-  if (process.env.NODE_ENV === 'development' && process.platform === 'win32') {
-    // Set the path of electron.exe and your app.
-    // These two additional parameters are only available on windows.
-    app.setAsDefaultProtocolClient('freetube', process.execPath, [path.resolve(process.argv[1])])
-  } else {
-    app.setAsDefaultProtocolClient('freetube')
+    // If we are running a non-packaged version of the app && on windows
+    if (process.env.NODE_ENV === 'development' && process.platform === 'win32') {
+      // Set the path of electron.exe and your app.
+      // These two additional parameters are only available on windows.
+      app.setAsDefaultProtocolClient('freemikufans', process.execPath, [path.resolve(process.argv[1])])
+    } else {
+      app.setAsDefaultProtocolClient('freemikufans')
+    }
   }
 
   if (process.env.NODE_ENV !== 'development') {
@@ -393,7 +387,7 @@ function runApp() {
     })
   }
 
-  let proxyUrl
+  let fixedUserAgent = ''
 
   app.on('ready', async (_, __) => {
     if (process.platform === 'darwin') {
@@ -540,12 +534,6 @@ function runApp() {
           case 'proxyPort':
             proxyPort = doc.value
             break
-          case 'backendFallback':
-            backendFallback = doc.value
-            break
-          case 'backendPreference':
-            backendPreference = doc.value
-            break
           case 'hideToTrayOnMinimize':
             if (isTrayOnMinimizeSupported) {
               trayOnMinimize = doc.value
@@ -562,132 +550,98 @@ function runApp() {
     }
 
     if (useProxy) {
-      proxyUrl = `${proxyProtocol}://${proxyHostname}:${proxyPort}`
-
       session.defaultSession.setProxy({
-        proxyRules: proxyUrl
+        proxyRules: `${proxyProtocol}://${proxyHostname}:${proxyPort}`
       })
     }
 
-    const fixedUserAgent = session.defaultSession.getUserAgent()
+    fixedUserAgent = session.defaultSession.getUserAgent()
       .split(' ')
       .filter(part => !part.includes(packageDetails.productName))
       .join(' ')
     session.defaultSession.setUserAgent(fixedUserAgent)
 
-    // Set CONSENT cookie on reasonable domains
-    const consentCookieDomains = [
-      'https://www.youtube.com',
-      'https://youtube.com'
-    ]
-    consentCookieDomains.forEach(url => {
-      session.defaultSession.cookies.set({
-        url: url,
-        name: 'CONSENT',
-        value: 'YES+',
-        sameSite: 'no_restriction'
-      })
-    })
+    const takeHeaderCaseInsensitive = (headers, targetLower) => {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === targetLower) {
+          const val = headers[key]
+          delete headers[key]
+          return val
+        }
+      }
+      return undefined
+    }
 
-    session.defaultSession.cookies.set({
-      url: 'https://www.youtube.com',
-      name: 'SOCS',
-      value: 'CAI',
-      sameSite: 'no_restriction',
-    })
+    const setHeaderCaseInsensitive = (headers, canonicalName, value) => {
+      const targetLower = canonicalName.toLowerCase()
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === targetLower && key !== canonicalName) {
+          delete headers[key]
+        }
+      }
+      headers[canonicalName] = value
+    }
 
     const onBeforeSendHeadersRequestFilter = {
       urls: ['https://*/*', 'http://*/*'],
       types: ['xhr', 'media', 'image']
     }
-    session.defaultSession.webRequest.onBeforeSendHeaders(onBeforeSendHeadersRequestFilter, ({ requestHeaders, url, webContents }, callback) => {
+    session.defaultSession.webRequest.onBeforeSendHeaders(onBeforeSendHeadersRequestFilter, ({ requestHeaders, url }, callback) => {
       const urlObj = new URL(url)
 
-      if (url.startsWith('https://www.youtube.com/youtubei/')) {
-        // make InnerTube requests work with the fetch function
-        // InnerTube rejects requests if the referer isn't YouTube or empty
-        requestHeaders.Referer = 'https://www.youtube.com/'
-        requestHeaders.Origin = 'https://www.youtube.com'
+      if (isBilibiliWebRequestUrl(urlObj)) {
+        const noCookie = takeHeaderCaseInsensitive(requestHeaders, 'x-bili-no-cookie')
+        const customCookie = takeHeaderCaseInsensitive(requestHeaders, 'x-bili-cookie')
+        const customReferer = takeHeaderCaseInsensitive(requestHeaders, 'x-bili-referer')
+        const customUA = takeHeaderCaseInsensitive(requestHeaders, 'x-bili-ua')
 
-        requestHeaders['Sec-Fetch-Site'] = 'same-origin'
-        requestHeaders['Sec-Fetch-Mode'] = 'same-origin'
-        requestHeaders['X-Youtube-Bootstrap-Logged-In'] = 'false'
-      } else if (
-        url.startsWith('https://www.youtube.com/watch') ||
-        (urlObj.origin === 'www.youtube.com' && urlObj.pathname === '/')
-      ) {
-        delete requestHeaders.Referer
-        delete requestHeaders.Origin
-        requestHeaders['Sec-Fetch-Dest'] = 'document'
-        requestHeaders['Sec-Fetch-Mode'] = 'navigate'
-        requestHeaders['Sec-Fetch-Site'] = 'none'
-        requestHeaders['Sec-Fetch-User'] = '?1'
-
-        if (requestHeaders['X-Cookie']) {
-          requestHeaders.Cookie = requestHeaders.Cookie
-            ? requestHeaders.Cookie + ';' + requestHeaders['X-Cookie']
-            : requestHeaders['X-Cookie']
-
-          delete requestHeaders['X-Cookie']
+        if (noCookie) {
+          takeHeaderCaseInsensitive(requestHeaders, 'cookie')
+        } else if (customCookie) {
+          setHeaderCaseInsensitive(requestHeaders, 'Cookie', customCookie)
         }
-      } else if (url === 'https://www.youtube.com/sw.js_data' || url.startsWith('https://www.youtube.com/api/timedtext')) {
-        requestHeaders.Referer = 'https://www.youtube.com/sw.js'
-        requestHeaders['Sec-Fetch-Site'] = 'same-origin'
-        requestHeaders['Sec-Fetch-Mode'] = 'same-origin'
-      } else if (
-        urlObj.origin.endsWith('.googleusercontent.com') ||
-        urlObj.origin.endsWith('.ggpht.com') ||
-        urlObj.origin.endsWith('.ytimg.com')
-      ) {
-        requestHeaders.Referer = 'https://www.youtube.com/'
-        requestHeaders.Origin = 'https://www.youtube.com'
-      } else if (urlObj.origin.endsWith('.googlevideo.com') && urlObj.pathname === '/videoplayback') {
-        requestHeaders.Referer = 'https://www.youtube.com/'
-        requestHeaders.Origin = 'https://www.youtube.com'
 
-        // YouTube doesn't send the Content-Type header for the media requests, so we shouldn't either
-        delete requestHeaders['Content-Type']
-      } else if (
-        urlObj.origin === 'https://api.bilibili.com' ||
-        urlObj.origin.endsWith('.hdslb.com') ||
-        urlObj.origin.endsWith('.bilivideo.com') ||
-        urlObj.origin.endsWith('.biliplus.com') ||
-        (urlObj.origin.endsWith('.akamaized.net') && (url.includes('/upos-') || url.includes('/upgcxcode/')))
-      ) {
-        requestHeaders.Referer = 'https://www.bilibili.com/'
-        requestHeaders.Origin = 'https://www.bilibili.com'
+        setHeaderCaseInsensitive(requestHeaders, 'Referer', customReferer || 'https://www.bilibili.com/')
+        setHeaderCaseInsensitive(requestHeaders, 'Origin', 'https://www.bilibili.com')
+
+        if (customUA) {
+          setHeaderCaseInsensitive(requestHeaders, 'User-Agent', customUA)
+        }
       } else if (urlObj.origin === 'https://ipwho.is') {
         // Fix the CORS error with the proxy test button
         requestHeaders = {}
-      } else if (webContents) {
-        const invidiousAuthorization = invidiousAuthorizations.get(webContents.id)
-
-        if (invidiousAuthorization && url.startsWith(invidiousAuthorization.url)) {
-          requestHeaders.Authorization = invidiousAuthorization.authorization
-        }
       }
 
       // eslint-disable-next-line n/no-callback-literal
       callback({ requestHeaders })
     })
 
-    // when we create a real session on the watch page, youtube returns tracking cookies, which we definitely don't want
-    const trackingCookieRequestFilter = {
+    // Strip set-cookie and restrictive headers on Bilibili responses so Chromium does not
+    // persist tracking cookies that interfere with anonymous requests and comments
+    const bilibiliResponseFilter = {
       urls: [
-        'https://www.youtube.com/sw.js_data',
-        'https://www.youtube.com/iframe_api',
-        'https://www.youtube.com/watch?*',
-        'https://www.youtube.com/',
+        'https://*.bilibili.com/*',
+        'http://*.bilibili.com/*',
+        'https://bilibili.com/*',
+        'http://bilibili.com/*',
       ]
     }
 
-    session.defaultSession.webRequest.onHeadersReceived(trackingCookieRequestFilter, ({ responseHeaders }, callback) => {
+    const strippedBiliResponseHeaders = new Set([
+      'set-cookie',
+      'content-security-policy',
+      'cross-origin-opener-policy',
+      'report-to',
+      'reporting-endpoints',
+    ])
+
+    session.defaultSession.webRequest.onHeadersReceived(bilibiliResponseFilter, ({ responseHeaders }, callback) => {
       if (responseHeaders) {
-        delete responseHeaders['set-cookie']
-        delete responseHeaders['content-security-policy']
-        delete responseHeaders['cross-origin-opener-policy']
-        delete responseHeaders['report-to']
-        delete responseHeaders['reporting-endpoints']
+        for (const headerName of Object.keys(responseHeaders)) {
+          if (strippedBiliResponseHeaders.has(headerName.toLowerCase())) {
+            delete responseHeaders[headerName]
+          }
+        }
       }
 
       // eslint-disable-next-line n/no-callback-literal
@@ -700,7 +654,7 @@ function runApp() {
       const imageCache = new ImageCache()
 
       protocol.handle('imagecache', (request) => {
-        const [requestUrl, rawWebContentsId] = request.url.split('#')
+        const [requestUrl] = request.url.split('#')
 
         return new Promise((resolve, reject) => {
           const url = decodeURIComponent(requestUrl.substring(13))
@@ -713,17 +667,7 @@ function runApp() {
             return
           }
 
-          let headers
-
-          if (rawWebContentsId) {
-            const invidiousAuthorization = invidiousAuthorizations.get(parseInt(rawWebContentsId))
-
-            if (invidiousAuthorization && url.startsWith(invidiousAuthorization.url)) {
-              headers = {
-                Authorization: invidiousAuthorization.authorization
-              }
-            }
-          }
+          const headers = getImageRequestHeaders(url)
 
           const newRequest = net.request({
             method: request.method,
@@ -733,14 +677,14 @@ function runApp() {
 
           // Electron doesn't allow certain headers to be set:
           // https://www.electronjs.org/docs/latest/api/client-request#requestsetheadername-value
-          // also denylist Origin and Referrer as we don't want to let YouTube know about them
-          const denylistedHeaders = ['content-length', 'host', 'trailer', 'te', 'upgrade', 'cookie2', 'keep-alive', 'transfer-encoding', 'origin', 'referrer']
+          // also denylist Origin and Referer/Referrer so renderer origins never leak
+          const denylistedHeaders = ['content-length', 'host', 'trailer', 'te', 'upgrade', 'cookie2', 'keep-alive', 'transfer-encoding', 'origin', 'referer', 'referrer']
 
-          for (const header of Object.keys(request.headers)) {
+          request.headers.forEach((value, header) => {
             if (!denylistedHeaders.includes(header.toLowerCase())) {
-              newRequest.setHeader(header, request.headers[header])
+              newRequest.setHeader(header, value)
             }
-          }
+          })
 
           newRequest.on('response', (response) => {
             const chunks = []
@@ -769,6 +713,7 @@ function runApp() {
 
           newRequest.on('error', (err) => {
             console.error(err)
+            reject(err)
           })
 
           newRequest.end()
@@ -780,11 +725,7 @@ function runApp() {
         // the requests made by the imagecache:// handler to fetch the image,
         // are allowed through, as their resourceType is 'other'
 
-        let redirectURL = `imagecache://${encodeURIComponent(details.url)}`
-
-        if (details.webContents) {
-          redirectURL += `#${details.webContents.id}`
-        }
+        const redirectURL = `imagecache://${encodeURIComponent(details.url)}`
 
         // eslint-disable-next-line n/no-callback-literal
         callback({
@@ -1082,14 +1023,11 @@ function runApp() {
         } else if (
           url.protocol === 'http:' || url.protocol === 'https:' ||
 
-          // Email address on the about page and Autolinker detects and links email addresses
+          // Autolinker detects and links email addresses
           url.protocol === 'mailto:' ||
 
           // Autolinker detects and links phone numbers
-          url.protocol === 'tel:' ||
-
-          // Donation links on the about page
-          (url.protocol === 'bitcoin:' && url.pathname === ABOUT_BITCOIN_ADDRESS)
+          url.protocol === 'tel:'
         ) {
           shell.openExternal(details.url)
         }
@@ -1117,7 +1055,7 @@ function runApp() {
           tray = new Tray(icon)
 
           tray.setIgnoreDoubleClickEvents(true)
-          tray.setToolTip('FreeTube')
+          tray.setToolTip(packageDetails.productName)
 
           trayWindows = [window]
           createTrayContextMenu()
@@ -1278,7 +1216,7 @@ function runApp() {
 
   function relaunch() {
     if (process.env.NODE_ENV === 'development') {
-      app.exit(parseInt(process.env.FREETUBE_RELAUNCH_EXIT_CODE))
+      app.exit(parseInt(process.env.FREEMIKUFANS_RELAUNCH_EXIT_CODE))
       return
     }
 
@@ -1323,10 +1261,123 @@ function runApp() {
     })
   })
 
-  ipcMain.handle(IpcChannels.GENERATE_PO_TOKEN, (event, videoId, context, initialAttestationData, ytConfig) => {
-    if (isFreeTubeUrl(event.senderFrame.url)) {
-      return generatePoToken(videoId, context, initialAttestationData, ytConfig, proxyUrl)
+  ipcMain.handle(IpcChannels.BILI_FETCH, async (event, options) => {
+    if (!isFreeTubeUrl(event.senderFrame.url)) {
+      return
     }
+
+    if (!options || typeof options !== 'object') {
+      throw new Error('Invalid biliFetch options')
+    }
+
+    const parsedUrl = parseAllowedBiliUrl(options.url)
+    if (parsedUrl === null) {
+      throw new Error('Blocked URL for biliFetch')
+    }
+
+    const method = typeof options.method === 'string' ? options.method.toUpperCase() : 'GET'
+    if (method !== 'GET' && method !== 'POST' && method !== 'HEAD') {
+      throw new Error(`Unsupported biliFetch method: ${method}`)
+    }
+
+    /** @type {Record<string, string>} */
+    const requestHeaders = {}
+    if (options.headers && typeof options.headers === 'object') {
+      for (const [key, value] of Object.entries(options.headers)) {
+        if (typeof key === 'string' && typeof value === 'string') {
+          requestHeaders[key] = value
+        }
+      }
+    }
+
+    /** @type {RequestInit} */
+    const fetchInit = {
+      method,
+      headers: requestHeaders,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(30_000),
+    }
+
+    if (method !== 'GET' && method !== 'HEAD' && typeof options.body === 'string') {
+      fetchInit.body = options.body
+    }
+
+    const response = await fetch(parsedUrl.href, fetchInit)
+    const responseHeaders = Object.fromEntries(response.headers.entries())
+    const rawBuf = Buffer.from(await response.arrayBuffer())
+
+    let finalBuf = rawBuf
+    if (options.inflateRaw && rawBuf.length > 0) {
+      const prefix = rawBuf.subarray(0, 5).toString('utf8')
+      if (!prefix.startsWith('<?xml') && !prefix.startsWith('<i')) {
+        try {
+          finalBuf = inflateRawSync(rawBuf)
+        } catch {
+          // Response was already decompressed by fetch or is plain text
+          finalBuf = rawBuf
+        }
+      }
+    }
+
+    const responseType = options.responseType || 'json'
+    let data
+    if (responseType === 'arrayBuffer') {
+      const bytes = new Uint8Array(finalBuf.byteLength)
+      bytes.set(finalBuf)
+      data = bytes
+    } else if (responseType === 'text') {
+      data = finalBuf.toString('utf8')
+    } else {
+      const text = finalBuf.toString('utf8')
+      try {
+        data = text.length > 0 ? JSON.parse(text) : null
+      } catch {
+        data = null
+      }
+    }
+
+    return {
+      ok: response.ok,
+      status: response.status,
+      headers: responseHeaders,
+      data,
+    }
+  })
+
+  ipcMain.handle(IpcChannels.BILI_RESOLVE_REDIRECT, async (event, rawUrl) => {
+    if (!isFreeTubeUrl(event.senderFrame.url)) {
+      return null
+    }
+
+    const parsedUrl = parseAllowedBiliRedirectUrl(rawUrl)
+    if (parsedUrl === null) {
+      return null
+    }
+
+    try {
+      const response = await fetch(parsedUrl.href, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: fixedUserAgent ? { 'User-Agent': fixedUserAgent } : {},
+        signal: AbortSignal.timeout(15_000),
+      })
+
+      const location = response.headers.get('location')
+      response.body?.cancel().catch(() => {})
+
+      if (!location) {
+        return null
+      }
+
+      const resolved = URL.parse(location, parsedUrl.href)
+      if (resolved !== null && (resolved.protocol === 'https:' || resolved.protocol === 'http:')) {
+        return resolved.href
+      }
+    } catch (err) {
+      console.error('Failed to resolve Bilibili redirect:', err)
+    }
+
+    return null
   })
 
   ipcMain.on(IpcChannels.ENABLE_PROXY, (event, url) => {
@@ -1337,7 +1388,6 @@ function runApp() {
     session.defaultSession.setProxy({
       proxyRules: url
     })
-    proxyUrl = url
     session.defaultSession.closeAllConnections()
   })
 
@@ -1347,7 +1397,6 @@ function runApp() {
     }
 
     session.defaultSession.setProxy({})
-    proxyUrl = undefined
     session.defaultSession.closeAllConnections()
   })
 
@@ -1636,64 +1685,6 @@ function runApp() {
     relaunch()
   })
 
-  function playerCachePathForKey(key) {
-    // Remove path separators and period characters,
-    // to prevent any files outside of the player_cache directory,
-    // from being read or written
-    const sanitizedKey = `${key}`.replaceAll(/[./\\]/g, '__')
-
-    return path.join(PLAYER_CACHE_PATH, sanitizedKey)
-  }
-
-  ipcMain.handle(IpcChannels.PLAYER_CACHE_GET, async (event, key) => {
-    if (!isFreeTubeUrl(event.senderFrame.url)) {
-      return
-    }
-
-    const filePath = playerCachePathForKey(key)
-
-    try {
-      const contents = await asyncFs.readFile(filePath)
-
-      return contents.buffer
-    } catch (e) {
-      // Don't log the error if the file doesn't exist as we'll just fetch it from YouTube
-      // this usually happens when YouTube updates their player JavaScript
-      if (e.code !== 'ENOENT') {
-        console.error(e)
-      }
-
-      return undefined
-    }
-  })
-
-  ipcMain.handle(IpcChannels.PLAYER_CACHE_SET, async (event, key, value) => {
-    if (!isFreeTubeUrl(event.senderFrame.url)) {
-      return
-    }
-
-    const filePath = playerCachePathForKey(key)
-
-    await asyncFs.mkdir(PLAYER_CACHE_PATH, { recursive: true })
-
-    await asyncFs.writeFile(filePath, new Uint8Array(value))
-  })
-
-  /** @type {Map<number, { url: string, authorization: string }>} */
-  const invidiousAuthorizations = new Map()
-
-  ipcMain.on(IpcChannels.SET_INVIDIOUS_AUTHORIZATION, (event, authorization, url) => {
-    if (!isFreeTubeUrl(event.senderFrame.url)) {
-      return
-    }
-
-    if (!authorization) {
-      invidiousAuthorizations.delete(event.sender.id)
-    } else if (typeof authorization === 'string' && typeof url === 'string') {
-      invidiousAuthorizations.set(event.sender.id, { authorization, url })
-    }
-  })
-
   function updateThemeSource(baseTheme) {
     nativeTheme.themeSource = LIGHT_BASE_THEMES.includes(baseTheme)
       ? 'light'
@@ -1732,14 +1723,6 @@ function runApp() {
           )
           switch (data._id) {
             // Update app menu on related setting update
-            case 'backendFallback':
-              backendFallback = data.value
-              await setMenu()
-              break
-            case 'backendPreference':
-              backendPreference = data.value
-              await setMenu()
-              break
             case 'hideTrendingVideos':
             case 'hidePopularVideos':
             case 'hidePlaylists':
@@ -2272,7 +2255,7 @@ function runApp() {
   })
 
   /*
-   * Callback when processing a freetube:// link (macOS)
+   * Callback when processing a freemikufans:// link (macOS)
    */
   app.on('open-url', async (event, url) => {
     event.preventDefault()
@@ -2311,15 +2294,9 @@ function runApp() {
     newWindow.webContents.ipc.on(IpcChannels.APP_READY, readyHandler)
   })
 
-  app.on('web-contents-created', (_, webContents) => {
-    webContents.once('destroyed', () => {
-      invidiousAuthorizations.delete(webContents.id)
-    })
-  })
-
   /*
    * Check if an argument was passed and send it over to the GUI (Linux / Windows).
-   * Remove freetube:// protocol if present
+   * Remove freemikufans:// protocol if present
    */
   const url = getLinkUrl(process.argv)
   if (url) {
@@ -2327,12 +2304,11 @@ function runApp() {
   }
 
   function baseUrl(arg) {
-    let newArg = arg.replace('freetube://', '')
+    let newArg = arg.replace('freemikufans://', '')
     // add support for authority free url
-      .replace('freetube:', '')
+      .replace('freemikufans:', '')
 
-    // fix for Qt URL, like `freetube://https//www.youtube.com/watch?v=...`
-    // For details see https://github.com/FreeTubeApp/FreeTube/pull/3119
+    // fix for Qt URL, like `freemikufans://https//www.bilibili.com/video/...`
     if (newArg.startsWith('https') && newArg.charAt(5) !== ':') {
       newArg = 'https:' + newArg.substring(5)
     }
@@ -2341,10 +2317,12 @@ function runApp() {
 
   function getLinkUrl(argv) {
     if (argv.length > 1) {
-      return baseUrl(argv[argv.length - 1])
-    } else {
-      return null
+      const lastArg = argv.at(-1)
+      if (typeof lastArg === 'string' && !lastArg.startsWith('-')) {
+        return baseUrl(lastArg)
+      }
     }
+    return null
   }
 
   /*
@@ -2642,14 +2620,14 @@ function runApp() {
             },
             type: 'normal'
           },
-          (!hideTrendingVideos && (backendFallback || backendPreference === 'local')) && {
+          !hideTrendingVideos && {
             label: 'Trending',
             click: (_menuItem, browserWindow, _event) => {
               navigateTo('/trending', browserWindow)
             },
             type: 'normal'
           },
-          (!hidePopularVideos && (backendFallback || backendPreference === 'invidious')) && {
+          !hidePopularVideos && {
             label: 'Most Popular',
             click: (_menuItem, browserWindow, _event) => {
               navigateTo('/popular', browserWindow)

@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 // This is the service worker with the Advanced caching
 
-const CACHE = 'pwabuilder-adv-cache'
+const CACHE = 'freemikufans-cache'
 const precacheFiles = [
   /* Add an array of files to precache for your app */
   'index.html',

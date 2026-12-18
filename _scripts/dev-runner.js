@@ -19,14 +19,12 @@ const web = process.argv.indexOf('--web') !== -1
 let mainConfig
 let rendererConfig
 let preloadConfig
-let botGuardScriptConfig
 let webConfig
 
 if (!web) {
   mainConfig = require('./webpack.main.config')
   rendererConfig = require('./webpack.renderer.config')
   preloadConfig = require('./webpack.preload.config.js')
-  botGuardScriptConfig = require('./webpack.botGuardScript.config')
 } else {
   webConfig = require('./webpack.web.config')
 }
@@ -38,7 +36,7 @@ if (remoteDebugging) {
 
 // Define exit code for relaunch and set it in the environment
 const relaunchExitCode = 69
-process.env.FREETUBE_RELAUNCH_EXIT_CODE = relaunchExitCode
+process.env.FREEMIKUFANS_RELAUNCH_EXIT_CODE = relaunchExitCode
 
 const port = 9080
 
@@ -62,14 +60,18 @@ async function restartElectron() {
   const { pid } = electronProcess || {}
   await killElectron(pid)
 
+  const env = { ...process.env }
+  delete env.ELECTRON_RUN_AS_NODE
+
   electronProcess = spawn(electron, [
     path.join(__dirname, '../dist/main.js'),
     // '--enable-logging', // Enable to show logs from all electron processes
     remoteDebugging ? '--inspect=9222' : '',
     remoteDebugging ? '--remote-debugging-port=9223' : ''
-  ],
-    // { stdio: 'inherit' } // required for logs to actually appear in the stdout
-  )
+  ].filter(Boolean), {
+    env
+    // stdio: 'inherit' // required for logs to actually appear in the stdout
+  })
 
   electronProcess.on('exit', (code, _) => {
     if (code === relaunchExitCode) {
@@ -97,14 +99,6 @@ function setupNotifyLocaleUpdate(compiler, devServer) {
         plugin.notifyLocaleChange = notifyLocaleChange
       }
     })
-}
-
-function startBotGuardScript() {
-  webpack(botGuardScriptConfig, (err) => {
-    if (err) console.error(err)
-
-    console.log(`\nCompiled ${botGuardScriptConfig.name} script!`)
-  })
 }
 
 function startMain() {
@@ -255,7 +249,6 @@ function startWeb () {
 }
 if (!web) {
   startRenderer(() => {
-    startBotGuardScript()
     startPreload()
     startMain()
   })

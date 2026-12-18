@@ -75,8 +75,6 @@ class Settings {
           'proxyProtocol',
           'proxyHostname',
           'proxyPort',
-          'backendFallback',
-          'backendPreference',
           'hideToTrayOnMinimize'
         ]
       }
@@ -400,6 +398,8 @@ class SubscriptionCache {
 }
 
 function loadDatastores() {
+  db.initDatastores()
+
   return Promise.allSettled([
     db.settings.loadDatabaseAsync(),
     db.history.loadDatabaseAsync(),
@@ -411,6 +411,10 @@ function loadDatastores() {
 }
 
 function compactAllDatastores() {
+  if (!db.settings) {
+    return Promise.resolve([])
+  }
+
   return Promise.allSettled([
     db.settings.compactDatafileAsync(),
     db.history.compactDatafileAsync(),

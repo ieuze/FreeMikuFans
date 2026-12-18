@@ -1,25 +1,28 @@
 import Datastore from '@seald-io/nedb'
 
-let dbPath = null
-
-if (process.env.IS_ELECTRON_MAIN) {
-  const { app } = require('electron')
-  const { join } = require('path')
-  // this code only runs in the electron main process, so hopefully using sync fs code here should be fine 😬
-  const { lstatSync, realpathSync } = require('fs')
-  const userDataPath = app.getPath('userData') // This is based on the user's OS
-  dbPath = (dbName) => {
-    let path = join(userDataPath, `${dbName}.db`)
+/**
+ * Resolves the datastore path lazily so Electron main process identity/userData
+ * initialization runs before any database path is computed.
+ * @param {string} dbName
+ */
+function resolveDbPath(dbName) {
+  if (process.env.IS_ELECTRON_MAIN) {
+    const { app } = require('electron')
+    const { join } = require('path')
+    // this code only runs in the electron main process, so hopefully using sync fs code here should be fine 😬
+    const { lstatSync, realpathSync } = require('fs')
+    const userDataPath = app.getPath('userData') // This is based on the user's OS
+    let filePath = join(userDataPath, `${dbName}.db`)
 
     // returns undefined if the path doesn't exist
-    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink) {
-      path = realpathSync(path)
+    if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      filePath = realpathSync(filePath)
     }
 
-    return path
+    return filePath
+  } else {
+    return `freemikufans-${dbName}.db`
   }
-} else {
-  dbPath = (dbName) => `${dbName}.db`
 }
 
 /**
@@ -27,16 +30,45 @@ if (process.env.IS_ELECTRON_MAIN) {
  */
 function createDatastore(name) {
   return new Datastore({
-    filename: dbPath(name),
+    filename: resolveDbPath(name),
     autoload: !process.env.IS_ELECTRON_MAIN,
     // Automatically clean up corrupted data, instead of crashing
     corruptAlertThreshold: 1
   })
 }
 
-export const settings = createDatastore('settings')
-export const profiles = createDatastore('profiles')
-export const playlists = createDatastore('playlists')
-export const history = createDatastore('history')
-export const searchHistory = createDatastore('search-history')
-export const subscriptionCache = createDatastore('subscription-cache')
+let settings
+let profiles
+let playlists
+let history
+let searchHistory
+let subscriptionCache
+
+let initialized = false
+
+export function initDatastores() {
+  if (initialized) {
+    return
+  }
+
+  settings = createDatastore('settings')
+  profiles = createDatastore('profiles')
+  playlists = createDatastore('playlists')
+  history = createDatastore('history')
+  searchHistory = createDatastore('search-history')
+  subscriptionCache = createDatastore('subscription-cache')
+  initialized = true
+}
+
+if (!process.env.IS_ELECTRON_MAIN) {
+  initDatastores()
+}
+
+export {
+  settings,
+  profiles,
+  playlists,
+  history,
+  searchHistory,
+  subscriptionCache,
+}
