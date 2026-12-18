@@ -101,10 +101,11 @@ const isMainProfile = computed(() => {
 function openSettingsForNewProfile() {
   isNewProfileOpen.value = true
 
+  const bgColor = getRandomColor().value
   openSettingsProfile.value = {
     name: '',
-    bgColor: getRandomColor().value,
-    textColor: calculateColorLuminance(getRandomColor().value),
+    bgColor,
+    textColor: calculateColorLuminance(bgColor),
     subscriptions: []
   }
 

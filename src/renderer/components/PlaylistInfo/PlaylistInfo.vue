@@ -8,14 +8,7 @@
     >
       <router-link
         v-if="firstVideoIdExists"
-        :to="{
-          path: `/watch/${firstVideoId}`,
-          query: {
-            playlistId: id,
-            playlistType: videoPlaylistType,
-            playlistItemId: firstVideoPlaylistItemId,
-          },
-        }"
+        :to="firstVideoRoute"
         tabindex="-1"
       >
         <img
@@ -71,14 +64,12 @@
           v-if="!isUnviewable"
         >
           {{ t('Global.Counts.Video Count', { count: parsedVideoCount }, videoCount) }}
-          <template v-if="!hideViews && !isUserPlaylist">
+          <template v-if="!hideViews && !isUserPlaylist && viewCount > 0">
             - {{ t('Global.Counts.View Count', { count: parsedViewCount }, viewCount) }}
           </template>
-          -
-          <template v-if="infoSource !== 'local'">
-            {{ $t("Playlist.Last Updated On") }}
+          <template v-if="lastUpdated">
+            - {{ $t("Playlist.Last Updated On") }} {{ lastUpdated }}
           </template>
-          {{ lastUpdated }}
           <template v-if="durationFormatted !== ''">
             <br>
             {{ $t('User Playlists.TotalTimePlaylist', { duration: durationFormatted }) }}
@@ -117,9 +108,9 @@
         :to="`/channel/${channelId}`"
       >
         <img
-          v-if="channelThumbnail"
+          v-if="normalizedChannelThumbnail"
           class="channelThumbnail"
-          :src="channelThumbnail"
+          :src="normalizedChannelThumbnail"
           alt=""
         >
         <h3
@@ -277,6 +268,7 @@ import FtShareButton from '../FtShareButton/FtShareButton.vue'
 
 import store from '../../store/index'
 
+import { fixUrl } from '../../helpers/api/bilibili'
 import {
   ctrlFHandler,
   debounce,
@@ -331,11 +323,11 @@ const props = defineProps({
   },
   videos: {
     type: Array,
-    required: true
+    required: true,
   },
   sortedVideos: {
     type: Array,
-    required: true
+    required: true,
   },
   viewCount: {
     type: Number,
@@ -343,11 +335,11 @@ const props = defineProps({
   },
   totalPlaylistDuration: {
     type: Number,
-    required: true
+    required: true,
   },
   isDurationApproximate: {
     type: Boolean,
-    required: true
+    required: true,
   },
   lastUpdated: {
     type: String,
@@ -421,9 +413,6 @@ const durationFormatted = computed(() => {
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideSharingActions = computed(() => store.getters.getHideSharingActions)
 
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => store.getters.getCurrentInvidiousInstanceUrl)
-
 /** @type {import('vue').ComputedRef<Record<string, object>>} */
 const historyCacheById = computed(() => store.getters.getHistoryCacheById)
 
@@ -432,9 +421,6 @@ const thumbnailPreference = computed(() => store.getters.getThumbnailPreference)
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const blurThumbnails = computed(() => store.getters.getBlurThumbnails)
-
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideViews = computed(() => store.getters.getHideVideoViews)
@@ -453,38 +439,50 @@ const firstVideoIdExists = computed(() => props.firstVideoId !== '')
 const parsedViewCount = computed(() => formatNumber(props.viewCount))
 const parsedVideoCount = computed(() => formatNumber(props.videoCount))
 
+const normalizedChannelThumbnail = computed(() => {
+  return props.channelThumbnail ? fixUrl(props.channelThumbnail) : ''
+})
+
 /** @type {import('vue').ComputedRef<string>} */
 const thumbnail = computed(() => {
-  if (thumbnailPreference.value === 'hidden' || !firstVideoIdExists.value) {
+  if (thumbnailPreference.value === 'hidden') {
     return thumbnailPlaceholder
   }
 
-  let baseUrl = 'https://i.ytimg.com'
-  if (backendPreference.value === 'invidious') {
-    baseUrl = currentInvidiousInstanceUrl.value
-  } else if (typeof props.playlistThumbnail === 'string' && props.playlistThumbnail.length > 0) {
-    // Use playlist thumbnail provided by YT when available
-    return props.playlistThumbnail
+  if (typeof props.playlistThumbnail === 'string' && props.playlistThumbnail.length > 0) {
+    return fixUrl(props.playlistThumbnail)
   }
 
-  switch (thumbnailPreference.value) {
-    case 'start':
-      return `${baseUrl}/vi/${props.firstVideoId}/mq1.jpg`
-    case 'middle':
-      return `${baseUrl}/vi/${props.firstVideoId}/mq2.jpg`
-    case 'end':
-      return `${baseUrl}/vi/${props.firstVideoId}/mq3.jpg`
-    default:
-      return `${baseUrl}/vi/${props.firstVideoId}/mqdefault.jpg`
+  const firstVideoThumbnail = props.videos[0]?.videoThumbnails?.[0]?.url
+  if (typeof firstVideoThumbnail === 'string' && firstVideoThumbnail.length > 0) {
+    return fixUrl(firstVideoThumbnail)
   }
+
+  return thumbnailPlaceholder
 })
 
 const isUserPlaylist = computed(() => props.infoSource === 'user')
-const videoPlaylistType = computed(() => isUserPlaylist.value ? 'user' : '')
+const videoPlaylistType = computed(() => isUserPlaylist.value ? 'user' : props.infoSource)
+
+const firstVideoRoute = computed(() => {
+  const routeQuery = {
+    playlistId: props.id,
+    playlistType: videoPlaylistType.value,
+  }
+
+  if (props.firstVideoPlaylistItemId) {
+    routeQuery.playlistItemId = props.firstVideoPlaylistItemId
+  }
+
+  return {
+    path: `/watch/${props.firstVideoId}`,
+    query: routeQuery,
+  }
+})
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const userPlaylistAnyVideoWatched = computed(() => {
-  if (!isUserPlaylist.value) { return false }
+  if (!isUserPlaylist.value || !selectedUserPlaylist.value) { return false }
 
   const historyCacheById_ = historyCacheById.value
   return selectedUserPlaylist.value.videos.some((video) => {
@@ -501,7 +499,7 @@ const userPlaylistUniqueVideosCount = computed(() => {
 })
 
 const userPlaylistDuplicateItemCount = computed(() => {
-  if (userPlaylistUniqueVideosCount.value === 0) { return 0 }
+  if (!isUserPlaylist.value || !selectedUserPlaylist.value || userPlaylistUniqueVideosCount.value === 0) { return 0 }
 
   return selectedUserPlaylist.value.videos.length - userPlaylistUniqueVideosCount.value
 })
@@ -511,7 +509,7 @@ const exportPlaylistButtonVisible = computed(() => {
 })
 
 const deletePlaylistButtonVisible = computed(() => {
-  return isUserPlaylist.value && !editMode.value && !selectedUserPlaylist.value.protected
+  return isUserPlaylist.value && !editMode.value && !selectedUserPlaylist.value?.protected
 })
 
 const sharePlaylistButtonVisible = computed(() => {
@@ -537,7 +535,7 @@ const inputPlaylistNameBlank = computed(() => newTitle.value.trim() === '')
 
 const inputPlaylistWithNameExists = computed(() => {
   const playlistName = newTitle.value
-  const selectedUserPlaylistId = selectedUserPlaylist.value._id
+  const selectedUserPlaylistId = selectedUserPlaylist.value?._id
 
   return playlistName !== '' &&
     allPlaylists.value.some((playlist) => {
@@ -551,6 +549,7 @@ const playlistPersistenceDisabled = computed(() => {
 
 watch(showDeletePlaylistPrompt, handlePromptToggle)
 watch(showRemoveVideosOnWatchPrompt, handlePromptToggle)
+watch(showRemoveDuplicateVideosPrompt, handlePromptToggle)
 watch(showExportPrompt, handlePromptToggle)
 
 /**
@@ -585,8 +584,19 @@ function toggleCopyVideosPrompt(force = false) {
     return
   }
 
+  const videosToCopy = props.videos.map((video) => {
+    const copy = deepCopy(video)
+    const existingThumb = copy.videoThumbnails?.[0]?.url
+    if (typeof existingThumb === 'string' && existingThumb.length > 0) {
+      copy.videoThumbnails = [{ url: fixUrl(existingThumb) }]
+    } else if (typeof props.playlistThumbnail === 'string' && props.playlistThumbnail.length > 0) {
+      copy.videoThumbnails = [{ url: fixUrl(props.playlistThumbnail) }]
+    }
+    return copy
+  })
+
   store.dispatch('showAddToPlaylistPromptForManyVideos', {
-    videos: props.videos,
+    videos: videosToCopy,
     newPlaylistDefaultProperties: {
       title: props.channelName === '' ? props.title : `${props.title} | ${props.channelName}`,
     },
@@ -639,30 +649,25 @@ function handlePlaylistDeleteDisabledClick() {
 
 const EXPORT_VALUES = [
   'database',
-  'youtube',
   'urls',
   'close'
 ]
 
 const exportNames = computed(() => [
-  `${t('Settings.Data Settings.Export FreeTube')} (.db)`,
-  `${t('Settings.Data Settings.Export YouTube')} (.csv)`,
+  `${t('Settings.Data Settings.Export FreeMikuFans')} (.db)`,
   `${t('User Playlists.Export list of URLs')} (.txt)`,
   t('Close')
 ])
 
 /**
- * @param {'database' | 'youtube' | 'urls' | null} value
+ * @param {'database' | 'urls' | 'close' | null} value
  */
 function handleExport(value) {
   showExportPrompt.value = false
 
   switch (value) {
     case 'database':
-      exportAsFreeTubeDatabase()
-      break
-    case 'youtube':
-      exportAsYouTubeCsv()
+      exportAsFreeMikuFansDatabase()
       break
     case 'urls':
       exportAsListOfUrls()
@@ -677,58 +682,21 @@ function handleExport(value) {
 function getExportFilename(title, extension) {
   const dateStr = getTodayDateStrLocalTimezone()
   const sanitisedTitle = title.replaceAll(/[ "%*/:<>?\\|]/g, '_')
-  return `freetube-playlist-${sanitisedTitle}-${dateStr}.${extension}`
+  return `freemikufans-playlist-${sanitisedTitle}-${dateStr}.${extension}`
 }
 
-async function exportAsFreeTubeDatabase() {
+async function exportAsFreeMikuFansDatabase() {
   const exportFileName = getExportFilename(selectedUserPlaylist.value.playlistName, 'db')
 
   const data = JSON.stringify(selectedUserPlaylist.value) + '\n'
-
-  // See DataSettings.vue `promptAndWriteToFile`
 
   try {
     const response = await writeFileWithPicker(
       exportFileName,
       data,
       t('Settings.Data Settings.Playlist File'),
-      'application/x-freetube-db',
+      'application/x-freemikufans-db',
       '.db',
-      'single-playlist-export',
-      'downloads'
-    )
-
-    if (response) {
-      showToast(t('User Playlists.The playlist has been successfully exported'))
-    }
-  } catch (error) {
-    const message = t('Settings.Data Settings.Unable to write file')
-    showToast(`${message}: ${error}`)
-  }
-}
-
-async function exportAsYouTubeCsv() {
-  const exportFileName = getExportFilename(props.title, 'csv')
-
-  const videoData = props.sortedVideos.map((video) => {
-    // Remove milliseconds and replace "Z" with +00:00 to match YouTube's exports
-    const timestamp = new Date(video.timeAdded).toISOString().slice(0, -5) + '+00:00'
-
-    return `${video.videoId},${timestamp}`
-  }).join('\n')
-
-  // YouTube includes 6 line feed characters at the end of the file, so we do the same here
-  const data = `Video ID,Playlist video creation timestamp\n${videoData}\n\n\n\n\n\n`
-
-  // See DataSettings.vue `promptAndWriteToFile`
-
-  try {
-    const response = await writeFileWithPicker(
-      exportFileName,
-      data,
-      '',
-      'text/csv',
-      '.csv',
       'single-playlist-export',
       'downloads'
     )
@@ -746,10 +714,8 @@ async function exportAsListOfUrls() {
   const exportFileName = getExportFilename(props.title, 'txt')
 
   const data = props.sortedVideos.map((video) => {
-    return `https://www.youtube.com/watch?v=${video.videoId}`
+    return `https://www.bilibili.com/video/${video.videoId}`
   }).join('\n') + '\n'
-
-  // See DataSettings.vue `promptAndWriteToFile`
 
   try {
     const response = await writeFileWithPicker(
@@ -786,7 +752,7 @@ const deletePlaylistPromptNames = computed(() => [
 
 /** @type {import('vue').ComputedRef<number>} */
 const userPlaylistWatchedVideoCount = computed(() => {
-  if (!isUserPlaylist.value || !userPlaylistAnyVideoWatched.value) { return false }
+  if (!isUserPlaylist.value || !userPlaylistAnyVideoWatched.value) { return 0 }
 
   const historyCacheById_ = historyCacheById.value
   return selectedUserPlaylist.value.videos.reduce((count, video) => {

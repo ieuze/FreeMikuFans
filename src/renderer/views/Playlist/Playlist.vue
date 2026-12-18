@@ -57,24 +57,6 @@
       <FtCard
         class="playlistItemsCard"
       >
-        <FtFlexBox
-          v-if="showUnavailableVideosAlert"
-          class="alertBox"
-        >
-          <p class="alertLabel">
-            {{ t("Playlist.Unavailable videos are hidden") }}
-          </p>
-          <button
-            class="alertButton"
-            :aria-label="t('Close')"
-            :title="t('Close')"
-            @click="handleCloseAlert"
-          >
-            <FontAwesomeIcon
-              :icon="['fas', 'times']"
-            />
-          </button>
-        </FtFlexBox>
         <template
           v-if="shownPlaylistItems.length > 0"
         >
@@ -108,7 +90,7 @@
               :can-move-video-up="canMoveVideos"
               :can-move-video-down="canMoveVideos"
               :playlist-items-length="shownPlaylistItems.length"
-              :can-remove-from-playlist="true"
+              :can-remove-from-playlist="isUserPlaylistRequested"
               :dragged-video="draggedVideo"
               :is-video-dragging="isVideoDragging"
               :video-dragging-possible="videoDraggingPossible"
@@ -141,7 +123,7 @@
                 :quick-bookmark-button-enabled="quickBookmarkButtonEnabled"
                 :can-move-video-up="index > 0 && canMoveVideos"
                 :can-move-video-down="index < shownPlaylistItems.length - 1 && canMoveVideos"
-                :can-remove-from-playlist="true"
+                :can-remove-from-playlist="isUserPlaylistRequested"
                 :video-index="playlistInVideoSearchMode ? shownPlaylistItems.findIndex(i => i === item) : index"
                 :initial-visible-state="index < 10"
                 :dragged-video="draggedVideo"
@@ -205,7 +187,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isNavigationFailure, NavigationFailureType, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 
@@ -223,20 +205,18 @@ import AutoScrollWrapper from '../../components/AutoScrollWrapper/AutoScrollWrap
 import store from '../../store/index'
 
 import {
-  extractLocalCacheablePlaylistContinuation,
-  getLocalPlaylist,
-  getLocalPlaylistContinuation,
-  parseLocalPlaylistVideos,
-} from '../../helpers/api/local'
+  fixUrl,
+  getBilibiliSeasonPlaylist,
+  getBilibiliSeriesPlaylist,
+} from '../../helpers/api/bilibili'
 import {
+  copyToClipboard,
   debounce,
-  extractNumberFromString,
   getIconForSortPreference,
   showToast,
   deepCopy,
   throttle,
 } from '../../helpers/utils'
-import { invidiousGetPlaylistInfo, youtubeImageUrlToInvidious } from '../../helpers/api/invidious'
 import { getSortedPlaylistItems, videoDurationPresent, videoDurationWithFallback, SORT_BY_VALUES } from '../../helpers/playlists'
 import { MOBILE_WIDTH_THRESHOLD, PLAYLIST_HEIGHT_FORCE_LIST_THRESHOLD } from '../../../constants'
 
@@ -257,20 +237,18 @@ const lastUpdated = ref(undefined)
 const channelName = ref('')
 const channelThumbnail = ref('')
 const channelId = ref('')
-const infoSource = ref('local')
-const showUnavailableVideosAlert = ref(false)
+const infoSource = ref('user')
 const isUnviewable = ref(false)
 const playlistItems = ref([])
-/** @type {import('vue').ComputedRef<any[] | null>} */
+/** @type {import('vue').Ref<any[] | null>} */
 const tempShownPlaylistItems = ref(null)
 /** @import { VideoData } from '../../helpers/dragAndDrop' */
 /** @import { Ref } from 'vue' */
 /** @type {Ref<VideoData>} draggedVideo */
 const draggedVideo = ref({ videoId: null, playlistItemId: null })
 const userPlaylistVisibleLimit = ref(100)
-/** @type {import('vue').ShallowRef<import('youtubei.js').YT.Playlist | null>} */
-const continuationData = shallowRef(null)
-const nextIndex = ref(-1)
+const remotePage = ref(1)
+const hasMoreRemoteVideos = ref(false)
 const isLoadingMore = ref(false)
 const playlistInEditMode = ref(false)
 const forceListView = ref(false)
@@ -284,14 +262,48 @@ const videosWithPlaylistToUnset = ref([])
 /** @type {AbortController | null} */
 let undoToastAbortController = null
 
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
+/**
+ * @param {string | undefined} rawId
+ * @returns {{ kind: 'bili_season' | 'bili_series', mid: string, collectionId: string } | null}
+ */
+function parseBilibiliPlaylistId(rawId) {
+  if (typeof rawId !== 'string') {
+    return null
+  }
 
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => store.getters.getBackendFallback)
+  const seasonMatch = /^season:(\d+):(\d+)$/.exec(rawId)
+  if (seasonMatch) {
+    return { kind: 'bili_season', mid: seasonMatch[1], collectionId: seasonMatch[2] }
+  }
 
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => store.getters.getCurrentInvidiousInstanceUrl)
+  const seriesMatch = /^series:(\d+):(\d+)$/.exec(rawId)
+  if (seriesMatch) {
+    return { kind: 'bili_series', mid: seriesMatch[1], collectionId: seriesMatch[2] }
+  }
+
+  return null
+}
+
+/**
+ * @param {any} video
+ */
+function normalizePlaylistVideo(video) {
+  if (!video || typeof video !== 'object') {
+    return video
+  }
+
+  if (Array.isArray(video.videoThumbnails) && video.videoThumbnails.length > 0) {
+    const thumbUrl = video.videoThumbnails[0]?.url
+    if (typeof thumbUrl === 'string' && thumbUrl.length > 0) {
+      return {
+        ...video,
+        videoThumbnails: [{ ...video.videoThumbnails[0], url: fixUrl(thumbUrl) }],
+      }
+    }
+  }
+
+  return video
+}
 
 /** @type {import('vue').ComputedRef<string>} */
 const userPlaylistSortOrder = computed(() => store.getters.getUserPlaylistSortOrder)
@@ -300,11 +312,25 @@ const sortOrder = computed(() => isUserPlaylistRequested.value ? userPlaylistSor
 
 const playlistId = computed(() => route.params.id)
 
+const parsedRemotePlaylist = computed(() => parseBilibiliPlaylistId(playlistId.value))
+
 /** @type {import('vue').ComputedRef<'grid' | 'list'>} */
 const listType = computed(() => isUserPlaylistRequested.value && !forceListView.value ? store.getters.getListType : 'list')
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const userPlaylistsReady = computed(() => store.getters.getPlaylistsReady)
+
+const isUserPlaylistRequested = computed(() => {
+  if (route.query.playlistType === 'user') {
+    return true
+  }
+
+  if (parsedRemotePlaylist.value !== null) {
+    return false
+  }
+
+  return Boolean(playlistId.value && store.getters.getPlaylist(playlistId.value))
+})
 
 const selectedUserPlaylist = computed(() => {
   const playlistId_ = playlistId.value
@@ -333,11 +359,7 @@ const moreVideoDataAvailable = computed(() => {
     return userPlaylistVisibleLimit.value < sometimesFilteredUserPlaylistItems.value.length
   }
 
-  if (infoSource.value === 'invidious') {
-    return nextIndex.value !== -1
-  }
-
-  return continuationData.value !== null
+  return hasMoreRemoteVideos.value
 })
 
 const processedVideoSearchQuery = computed(() => videoSearchQuery.value.trim().toLowerCase())
@@ -350,8 +372,6 @@ const searchQueryTextPresent = computed(() => {
   const searchQueryText = searchQueryTextRequested.value
   return typeof searchQueryText === 'string' && searchQueryText !== ''
 })
-
-const isUserPlaylistRequested = computed(() => route.query.playlistType === 'user')
 
 /** @type {import('vue').ComputedRef<string | undefined>} */
 const quickBookmarkPlaylistId = computed(() => store.getters.getQuickBookmarkTargetPlaylistId)
@@ -382,15 +402,14 @@ const sortedPlaylistItems = computed(() => {
     sortOrder.value === SORT_BY_VALUES.VideoDurationAscending ||
     sortOrder.value === SORT_BY_VALUES.VideoDurationDescending
   ) {
-    const playlistItems = getPlaylistItemsWithDuration()
-    return getSortedPlaylistItems(playlistItems, sortOrder.value, locale.value)
+    const playlistItemsWithDuration = getPlaylistItemsWithDuration()
+    return getSortedPlaylistItems(playlistItemsWithDuration, sortOrder.value, locale.value)
   }
   return getSortedPlaylistItems(shownPlaylistItems.value, sortOrder.value, locale.value)
 })
 
 const visiblePlaylistItems = computed(() => {
   if (!isUserPlaylistRequested.value) {
-    // No filtering for non user playlists yet
     return sortedPlaylistItems.value
   }
 
@@ -480,14 +499,12 @@ function getPlaylistInfo() {
     if (selectedUserPlaylist.value != null) {
       parseUserPlaylist(selectedUserPlaylist.value)
     } else {
+      isUnviewable.value = true
+      isLoading.value = false
       showToast(t('User Playlists.SinglePlaylistView.Toast.This playlist does not exist'))
     }
   } else {
-    if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-      getPlaylistInvidious()
-    } else {
-      getPlaylistLocal()
-    }
+    getPlaylistBilibili()
   }
 }
 
@@ -498,6 +515,7 @@ function resetState() {
   playlistTitle.value = ''
   playlistDescription.value = ''
   firstVideoId.value = ''
+  firstVideoPlaylistItemId.value = ''
   playlistThumbnail.value = ''
   viewCount.value = 0
   videoCount.value = 0
@@ -505,135 +523,73 @@ function resetState() {
   channelName.value = ''
   channelThumbnail.value = ''
   channelId.value = ''
-  infoSource.value = 'local'
-  showUnavailableVideosAlert.value = false
+  infoSource.value = 'user'
   isUnviewable.value = false
   playlistItems.value = []
-  continuationData.value = null
+  remotePage.value = 1
+  hasMoreRemoteVideos.value = false
   updatePageTitle()
 }
 
-async function getPlaylistLocal() {
-  try {
-    const result = await getLocalPlaylist(playlistId.value)
-
-    let channelName_
-
-    if (result.info.author) {
-      channelName_ = result.info.author.name
-    } else {
-      const subtitle = result.info.subtitle?.toString()
-      if (subtitle) {
-        const index = subtitle.lastIndexOf('•')
-        channelName_ = subtitle.substring(0, index).trim()
-      } else {
-        channelName_ = ''
-      }
-    }
-
-    const playlistItems_ = parseLocalPlaylistVideos(result.items)
-
-    playlistTitle.value = result.info.title
-    playlistDescription.value = result.info.description ?? ''
-    firstVideoId.value = playlistItems_[0].videoId
-    playlistThumbnail.value = result.info.thumbnails[0].url
-    viewCount.value = result.info.views.toLowerCase() === 'no views' ? 0 : extractNumberFromString(result.info.views)
-    videoCount.value = extractNumberFromString(result.info.total_items)
-    lastUpdated.value = result.info.last_updated ?? ''
-    channelName.value = channelName_ ?? ''
-    channelThumbnail.value = result.info.author?.best_thumbnail?.url ?? ''
-    channelId.value = result.info.author?.id
-    infoSource.value = 'local'
-    showUnavailableVideosAlert.value = result.menu?.items?.some((item) => item.text === 'Show unavailable videos')
-
-    store.dispatch('updateSubscriptionDetails', {
-      channelThumbnailUrl: channelThumbnail.value,
-      channelName: channelName_,
-      channelId: channelId.value
-    })
-
-    playlistItems.value = playlistItems_
-
-    let shouldGetNextPage = false
-    if (result.has_continuation) {
-      continuationData.value = result
-      shouldGetNextPage = playlistItems.value.length < 100
-    }
-    // To workaround the effect of useless continuation data
-    // auto load next page again when no. of parsed items < page size
-    if (shouldGetNextPage) {
-      getNextPageLocal()
-    }
-
-    updatePageTitle()
-
+async function getPlaylistBilibili() {
+  const parsed = parsedRemotePlaylist.value
+  if (parsed === null) {
+    isUnviewable.value = true
     isLoading.value = false
-  } catch (err) {
-    if (err.message.includes('This playlist type is unviewable') ||
-        err.message.includes('The playlist does not exist')) {
-      isUnviewable.value = true
-      isLoading.value = false
-      return
-    }
-
-    console.error(err)
-
-    if (backendPreference.value === 'local' && backendFallback.value) {
-      console.warn('Falling back to Invidious API')
-      getPlaylistInvidious()
-    } else {
-      updatePageTitle()
-      isLoading.value = false
-    }
+    updatePageTitle()
+    return
   }
-}
 
-async function getPlaylistInvidious() {
+  const expectedId = playlistId.value
+  remotePage.value = 1
+  hasMoreRemoteVideos.value = false
+
   try {
-    const { playlist: result, nextIndex: nextIndexValue } = await invidiousGetPlaylistInfo(playlistId.value)
+    const result = parsed.kind === 'bili_season'
+      ? await getBilibiliSeasonPlaylist(parsed.mid, parsed.collectionId, 1)
+      : await getBilibiliSeriesPlaylist(parsed.mid, parsed.collectionId, 1)
 
-    playlistTitle.value = result.title
-    playlistDescription.value = result.description
-    firstVideoId.value = result.videos[0]?.videoId || ''
-    viewCount.value = result.viewCount
-    videoCount.value = result.videoCount
-    channelName.value = result.author
-    channelThumbnail.value = youtubeImageUrlToInvidious(result.authorThumbnails[2].url, currentInvidiousInstanceUrl.value)
-    channelId.value = result.authorId
-    infoSource.value = 'invidious'
-
-    store.dispatch('updateSubscriptionDetails', {
-      channelThumbnailUrl: result.authorThumbnails[2].url,
-      channelName: channelName.value,
-      channelId: channelId.value
-    })
-
-    const dateString = new Date(result.updated * 1000)
-    lastUpdated.value = dateString.toLocaleDateString(locale.value, { year: 'numeric', month: 'short', day: 'numeric' })
-
-    playlistItems.value = result.videos
-    nextIndex.value = nextIndexValue
-
-    updatePageTitle()
-
-    isLoading.value = false
-  } catch (err) {
-    console.error(err)
-
-    if (err.message.includes('Could not extract playlistSidebarRenderer')) {
-      isUnviewable.value = true
-      isLoading.value = false
+    if (expectedId !== playlistId.value) {
       return
     }
 
-    if (process.env.SUPPORTS_LOCAL_API && backendPreference.value === 'invidious' && backendFallback.value) {
-      console.warn('Error getting data with Invidious, falling back to local backend')
-      getPlaylistLocal()
-    } else {
-      updatePageTitle()
-      isLoading.value = false
-      // TODO: Show toast with error message
+    const videos = Array.isArray(result?.videos)
+      ? result.videos.map(normalizePlaylistVideo)
+      : []
+
+    playlistTitle.value = result?.title ?? ''
+    playlistDescription.value = result?.description ?? ''
+    firstVideoId.value = videos[0]?.videoId ?? ''
+    firstVideoPlaylistItemId.value = ''
+    playlistThumbnail.value = result?.thumbnail
+      ? fixUrl(result.thumbnail)
+      : (videos[0]?.videoThumbnails?.[0]?.url ?? '')
+    viewCount.value = 0
+    videoCount.value = typeof result?.videoCount === 'number' ? result.videoCount : videos.length
+    lastUpdated.value = undefined
+    channelName.value = result?.author ?? ''
+    channelThumbnail.value = result?.authorThumbnail ? fixUrl(result.authorThumbnail) : ''
+    channelId.value = result?.authorId ? String(result.authorId) : parsed.mid
+    infoSource.value = parsed.kind
+    isUnviewable.value = false
+
+    playlistItems.value = videos
+    hasMoreRemoteVideos.value = Boolean(result?.hasMore)
+
+    updatePageTitle()
+    isLoading.value = false
+  } catch (err) {
+    if (expectedId !== playlistId.value) {
+      return
     }
+
+    console.error(err)
+    showToast(`${t('Video.Bilibili Error')}: ${err}`, 10000, () => {
+      copyToClipboard(String(err))
+    })
+    isUnviewable.value = true
+    updatePageTitle()
+    isLoading.value = false
   }
 }
 
@@ -643,10 +599,13 @@ function parseUserPlaylist(playlist) {
 
   if (playlist.videos.length > 0) {
     firstVideoId.value = playlist.videos[0].videoId
-    firstVideoPlaylistItemId.value = playlist.videos[0].playlistItemId
+    firstVideoPlaylistItemId.value = playlist.videos[0].playlistItemId ?? ''
+    const firstThumb = playlist.videos[0].videoThumbnails?.[0]?.url
+    playlistThumbnail.value = firstThumb ? fixUrl(firstThumb) : ''
   } else {
     firstVideoId.value = ''
     firstVideoPlaylistItemId.value = ''
+    playlistThumbnail.value = ''
   }
 
   const dateString = new Date(playlist.lastUpdatedAt)
@@ -656,6 +615,7 @@ function parseUserPlaylist(playlist) {
   channelThumbnail.value = ''
   channelId.value = ''
   infoSource.value = 'user'
+  isUnviewable.value = false
 
   playlistItems.value = playlist.videos
 
@@ -714,7 +674,7 @@ function getPlaylistItemsWithDuration() {
   modifiedPlaylistItems.forEach(video => {
     if (videoDurationPresent(video)) { return }
 
-    const videoHistory = historyCacheById[video.videoId]
+    const videoHistory = historyCacheById.value[video.videoId]
 
     if (typeof videoHistory !== 'undefined') {
       const fetchedLengthSeconds = videoDurationWithFallback(videoHistory)
@@ -742,9 +702,7 @@ function getPlaylistItemsWithDuration() {
 }
 
 function getNextPage() {
-  if (process.env.SUPPORTS_LOCAL_API && infoSource.value === 'local') {
-    getNextPageLocal()
-  } else if (infoSource.value === 'user') {
+  if (infoSource.value === 'user') {
     // Stop users from spamming the load more button, by replacing it with a loading symbol until the newly added items are renderered
     isLoadingMore.value = true
 
@@ -757,50 +715,48 @@ function getNextPage() {
 
       isLoadingMore.value = false
     })
-  } else if (infoSource.value === 'invidious') {
-    getNextPageInvidious()
-  }
-}
-
-async function getNextPageLocal() {
-  isLoadingMore.value = true
-
-  const result = await getLocalPlaylistContinuation(continuationData.value)
-
-  let shouldGetNextPage = false
-
-  if (result) {
-    const parsedVideos = parseLocalPlaylistVideos(result.items)
-    playlistItems.value = playlistItems.value.concat(parsedVideos)
-
-    if (result.has_continuation) {
-      continuationData.value = result
-
-      // To workaround the effect of useless continuation data
-      // auto load next page again when no. of parsed items < page size
-      shouldGetNextPage = parsedVideos.length < 100
-    } else {
-      continuationData.value = null
-    }
   } else {
-    continuationData.value = null
-  }
-
-  isLoadingMore.value = false
-
-  if (shouldGetNextPage) {
-    getNextPageLocal()
+    getNextPageBilibili()
   }
 }
 
-async function getNextPageInvidious() {
+async function getNextPageBilibili() {
+  if (!hasMoreRemoteVideos.value || isLoadingMore.value) { return }
+
+  const parsed = parsedRemotePlaylist.value
+  if (parsed === null) { return }
+
+  const expectedId = playlistId.value
+  const nextPage = remotePage.value + 1
   isLoadingMore.value = true
 
-  const { playlist: result, nextIndex: nextIndexValue } = await invidiousGetPlaylistInfo(playlistId.value, nextIndex.value)
-  playlistItems.value.push(...result.videos)
-  nextIndex.value = nextIndexValue
+  try {
+    const result = parsed.kind === 'bili_season'
+      ? await getBilibiliSeasonPlaylist(parsed.mid, parsed.collectionId, nextPage)
+      : await getBilibiliSeriesPlaylist(parsed.mid, parsed.collectionId, nextPage)
 
-  isLoadingMore.value = false
+    if (expectedId !== playlistId.value) {
+      return
+    }
+
+    const videos = Array.isArray(result?.videos)
+      ? result.videos.map(normalizePlaylistVideo)
+      : []
+
+    playlistItems.value = playlistItems.value.concat(videos)
+    remotePage.value = nextPage
+    hasMoreRemoteVideos.value = Boolean(result?.hasMore)
+  } catch (err) {
+    console.error(err)
+    showToast(`${t('Video.Bilibili Error')}: ${err}`, 10000, () => {
+      copyToClipboard(String(err))
+    })
+    hasMoreRemoteVideos.value = false
+  } finally {
+    if (expectedId === playlistId.value) {
+      isLoadingMore.value = false
+    }
+  }
 }
 
 const canMoveVideos = computed(() => {
@@ -1162,10 +1118,6 @@ function handleResize() {
   forceListView.value = window.innerWidth <= MOBILE_WIDTH_THRESHOLD || window.innerHeight <= PLAYLIST_HEIGHT_FORCE_LIST_THRESHOLD
 }
 
-function handleCloseAlert() {
-  showUnavailableVideosAlert.value = false
-}
-
 onMounted(() => {
   getPlaylistInfoDebounce()
   handleResize()
@@ -1185,10 +1137,11 @@ onBeforeRouteLeave((to) => {
       channelName: channelName.value,
       channelId: channelId.value,
       items: sortedPlaylistItems.value,
-      continuationData: continuationData.value
-        ? extractLocalCacheablePlaylistContinuation(continuationData.value)
-        : null,
-      nextIndex: nextIndex.value,
+      playlistType: infoSource.value,
+      hasMore: hasMoreRemoteVideos.value,
+      nextPage: remotePage.value + 1,
+      continuationData: null,
+      nextIndex: -1,
     })
   }
 

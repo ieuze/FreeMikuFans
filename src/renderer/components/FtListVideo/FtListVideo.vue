@@ -41,7 +41,7 @@
         v-if="isLive || isUpcoming || isStation || (displayDuration !== '' && displayDuration !== '0:00')"
         class="videoDuration"
         :class="{
-          live: (isLive || isStation ),
+          live: (isLive || isStation),
           upcoming: isUpcoming
         }"
       >
@@ -270,18 +270,6 @@
           :dropdown-options="dropdownOptions"
           @click="handleOptionsClick"
         />
-        <button
-          v-if="deArrowChangedContent || deArrowTogglePinned"
-          :title="deArrowToggleTitle"
-          class="optionsButton deArrowToggleButton"
-          :class="{ alwaysVisible: deArrowTogglePinned }"
-          @click="toggleDeArrow"
-        >
-          <FontAwesomeIcon
-            class="deArrowToggleIcon"
-            :icon="['far', 'dot-circle']"
-          />
-        </button>
       </div>
       <p
         v-if="description && effectiveListTypeIsList && appearance === 'result'"
@@ -301,7 +289,7 @@
 
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 
@@ -310,6 +298,7 @@ import { vSaferHtml } from '../../directives/vSaferHtml.js'
 
 import store from '../../store/index'
 
+import { fixUrl } from '../../helpers/api/bilibili.js'
 import {
   copyToClipboard,
   formatDurationAsTimestamp,
@@ -318,11 +307,8 @@ import {
   isNumberRounded,
   openExternalLink,
   showToast,
-  toDistractionFreeTitle,
-  deepCopy,
-  debounce
+  toDistractionFreeTitle
 } from '../../helpers/utils.js'
-import { deArrowData, deArrowThumbnail } from '../../helpers/sponsorblock.js'
 import thumbnailPlaceholder from '../../assets/img/thumbnail_placeholder.svg'
 
 const props = defineProps({
@@ -442,9 +428,6 @@ const isPremiere = ref(false)
 const isMusic = ref(false)
 const isPremium = ref(false)
 const hideViews = ref(false)
-const deArrowTogglePinned = ref(false)
-const showDeArrowTitle = ref(false)
-const showDeArrowThumbnail = ref(false)
 
 const historyEntry = computed(() => store.getters.getHistoryCacheById[id.value])
 
@@ -471,12 +454,6 @@ const thumbnailPreference = computed(() => store.getters.getThumbnailPreference)
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const blurThumbnails = computed(() => store.getters.getBlurThumbnails)
-
-/** @type {import('vue').ComputedRef<'local' | 'invidious' | 'bilibili'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
-
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => store.getters.getCurrentInvidiousInstanceUrl)
 
 const showPlaylists = computed(() => !store.getters.getHidePlaylists)
 
@@ -515,17 +492,8 @@ const useSponsorBlock = computed(() => store.getters.getUseSponsorBlock)
 /** @type {import('vue').ComputedRef<any[]>} */
 const sponsorBlockExcludedChannels = computed(() => JSON.parse(store.getters.getSponsorBlockExcludedChannels))
 
-const playlistSharable = computed(() => {
-  // `playlistId` can be undefined
-  // User playlist ID should not be shared
-  return playlistIdFinal.value && playlistIdFinal.value.length > 0 && !inUserPlaylist.value
-})
-
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideSharingActions = computed(() => store.getters.getHideSharingActions)
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const showInvidiousShareOptions = computed(() => backendPreference.value === 'invidious' || store.getters.getBackendFallback)
 
 const dropdownOptions = computed(() => {
   const options = [
@@ -561,67 +529,14 @@ const dropdownOptions = computed(() => {
         type: 'divider'
       },
       {
-        label: t('Video.Copy YouTube Link'),
-        value: 'copyYoutube'
+        label: t('Share.Copy Bilibili Link'),
+        value: 'copyBilibili'
       },
       {
-        label: t('Video.Copy YouTube Embedded Player Link'),
-        value: 'copyYoutubeEmbed'
+        label: t('Share.Open in Bilibili'),
+        value: 'openBilibili'
       },
-      ...showInvidiousShareOptions.value
-        ? [{
-            label: t('Video.Copy Invidious Link'),
-            value: 'copyInvidious'
-          }]
-        : [],
-      {
-        type: 'divider'
-      },
-      {
-        label: t('Video.Open in YouTube'),
-        value: 'openYoutube'
-      },
-      {
-        label: t('Video.Open YouTube Embedded Player'),
-        value: 'openYoutubeEmbed'
-      },
-      ...showInvidiousShareOptions.value
-        ? [{
-            label: t('Video.Open in Invidious'),
-            value: 'openInvidious'
-          }]
-        : [],
     )
-    if (channelId.value !== null) {
-      options.push(
-        {
-          type: 'divider'
-        },
-        {
-          label: t('Video.Copy YouTube Channel Link'),
-          value: 'copyYoutubeChannel'
-        },
-        ...showInvidiousShareOptions.value
-          ? [{
-              label: t('Video.Copy Invidious Channel Link'),
-              value: 'copyInvidiousChannel'
-            }]
-          : [],
-        {
-          type: 'divider'
-        },
-        {
-          label: t('Video.Open Channel in YouTube'),
-          value: 'openYoutubeChannel'
-        },
-        ...showInvidiousShareOptions.value
-          ? [{
-              label: t('Video.Open Channel in Invidious'),
-              value: 'openInvidiousChannel'
-            }]
-          : [],
-      )
-    }
   }
 
   if (channelId.value !== null) {
@@ -669,26 +584,12 @@ const dropdownOptions = computed(() => {
   return options
 })
 
-function getYoutubeEmbedUrl() {
-  return `https://www.youtube-nocookie.com/embed/${id.value}`
-}
-
-function getYoutubeChannelUrl() {
-  return `https://youtube.com/channel/${channelId.value}`
-}
-
-function getInvidiousUrl() {
-  const videoUrl = `${currentInvidiousInstanceUrl.value}/watch?v=${id.value}`
-  // `playlistId` can be undefined
-  if (playlistSharable.value) {
-    // `index` seems can be ignored
-    return videoUrl + `&list=${playlistIdFinal.value}`
+function getBilibiliVideoUrl() {
+  const baseUrl = `https://www.bilibili.com/video/${id.value}`
+  if (props.data.page != null && props.data.page > 1) {
+    return `${baseUrl}?p=${props.data.page}`
   }
-  return videoUrl
-}
-
-function getInvidiousChannelUrl() {
-  return `${currentInvidiousInstanceUrl.value}/channel/${channelId.value}`
+  return baseUrl
 }
 
 /**
@@ -709,51 +610,11 @@ function handleOptionsClick(option) {
     case 'moveVideoBottom':
       moveVideoToTheBottom()
       break
-    case 'copyYoutube': {
-      let videoUrl = `https://youtu.be/${id.value}`
-
-      if (playlistSharable.value) {
-        // `index` seems can be ignored
-        videoUrl += `?list=${playlistIdFinal.value}`
-      }
-
-      copyToClipboard(videoUrl, { messageOnSuccess: t('Share.YouTube URL copied to clipboard') })
+    case 'copyBilibili':
+      copyToClipboard(getBilibiliVideoUrl(), { messageOnSuccess: t('Share.Copy Bilibili Link') })
       break
-    }
-    case 'openYoutube': {
-      let videoUrl = `https://www.youtube.com/watch?v=${id.value}`
-
-      if (playlistSharable.value) {
-        // `index` seems can be ignored
-        videoUrl += `&list=${playlistIdFinal.value}`
-      }
-
-      openExternalLink(videoUrl)
-      break
-    }
-    case 'copyYoutubeEmbed':
-      copyToClipboard(getYoutubeEmbedUrl(), { messageOnSuccess: t('Share.YouTube Embed URL copied to clipboard') })
-      break
-    case 'openYoutubeEmbed':
-      openExternalLink(getYoutubeEmbedUrl())
-      break
-    case 'copyInvidious':
-      copyToClipboard(getInvidiousUrl(), { messageOnSuccess: t('Share.Invidious URL copied to clipboard') })
-      break
-    case 'openInvidious':
-      openExternalLink(getInvidiousUrl())
-      break
-    case 'copyYoutubeChannel':
-      copyToClipboard(getYoutubeChannelUrl(), { messageOnSuccess: t('Share.YouTube Channel URL copied to clipboard') })
-      break
-    case 'openYoutubeChannel':
-      openExternalLink(getYoutubeChannelUrl())
-      break
-    case 'copyInvidiousChannel':
-      copyToClipboard(getInvidiousChannelUrl(), { messageOnSuccess: t('Share.Invidious Channel URL copied to clipboard') })
-      break
-    case 'openInvidiousChannel':
-      openExternalLink(getInvidiousChannelUrl())
+    case 'openBilibili':
+      openExternalLink(getBilibiliVideoUrl())
       break
     case 'hideChannel': {
       const name = collaborators.value.length > 0 ? collaborators.value[0].name : channelName.value
@@ -774,39 +635,20 @@ function handleOptionsClick(option) {
   }
 }
 
+const resolvedThumbnailUrl = computed(() => {
+  const url = props.data?.videoThumbnails?.[0]?.url ?? props.data?.thumbnail
+  if (typeof url === 'string' && url.length > 0) {
+    return fixUrl(url)
+  }
+  return ''
+})
+
 const thumbnail = computed(() => {
   if (thumbnailPreference.value === 'hidden') {
     return thumbnailPlaceholder
   }
 
-  if (showDeArrowThumbnail.value && deArrowCache.value?.thumbnail != null) {
-    return deArrowCache.value.thumbnail
-  }
-
-  // Bilibili: use the thumbnail URL from API response
-  if (backendPreference.value === 'bilibili' && Array.isArray(props.data?.videoThumbnails)) {
-    const url = props.data.videoThumbnails[0]?.url
-    if (!url) return thumbnailPlaceholder
-    return url.startsWith('//') ? `https:${url}` : url
-  }
-
-  let baseUrl
-  if (backendPreference.value === 'invidious') {
-    baseUrl = currentInvidiousInstanceUrl.value
-  } else {
-    baseUrl = 'https://i.ytimg.com'
-  }
-
-  switch (thumbnailPreference.value) {
-    case 'start':
-      return `${baseUrl}/vi/${id.value}/mq1.jpg`
-    case 'middle':
-      return `${baseUrl}/vi/${id.value}/mq2.jpg`
-    case 'end':
-      return `${baseUrl}/vi/${id.value}/mq3.jpg`
-    default:
-      return `${baseUrl}/vi/${id.value}/mqdefault.jpg`
-  }
+  return resolvedThumbnailUrl.value || thumbnailPlaceholder
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */
@@ -840,27 +682,14 @@ const showDistractionFreeTitles = computed(() => store.getters.getShowDistractio
 
 /** @type {import('vue').ComputedRef<string>} */
 const displayTitle = computed(() => {
-  let title_
-  if (showDeArrowTitle.value && deArrowCache.value?.title) {
-    title_ = deArrowCache.value.title
-  } else {
-    title_ = title.value
-  }
-
   if (showDistractionFreeTitles.value) {
-    return toDistractionFreeTitle(title_)
+    return toDistractionFreeTitle(title.value)
   } else {
-    return title_
+    return title.value
   }
 })
 
-const displayDuration = computed(() => {
-  if (useDeArrowTitles.value && (duration.value === '' || duration.value === '0:00') && deArrowCache.value?.videoDuration) {
-    return formatDurationAsTimestamp(deArrowCache.value.videoDuration)
-  }
-
-  return duration.value
-})
+const displayDuration = computed(() => duration.value)
 
 /** @type {import('vue').ComputedRef<{ playlistId: string | undefined, playlistType: string | undefined, playlistItemId: string | undefined } | undefined>} */
 const playlistIdTypePairFinal = computed(() => {
@@ -896,11 +725,6 @@ const isQuickBookmarkEnabled = computed(() => quickBookmarkPlaylist.value != nul
 const isInQuickBookmarkPlaylist = computed(() => {
   if (!isQuickBookmarkEnabled.value) { return false }
 
-  // Accessing a ref has a negligible amount of overhead,
-  // however as we know that some users have playlists that have more than 10k items in them
-  // it adds up quickly, especially as there are usually lots of FtListVideo instances active at the same time.
-  // So create a temporary variable outside of the array, so we only have to do it once.
-  // Also the search is retriggered every time any playlist is modified.
   const id_ = id.value
 
   return quickBookmarkPlaylist.value.videos.some((video) => {
@@ -928,6 +752,10 @@ const playlistIconSize = computed(() => props.appearance === 'watchPlaylistItem'
 const watchPageLinkQuery = computed(() => {
   const query = {}
 
+  if (props.data.page != null) {
+    query.p = props.data.page
+  }
+
   if (playlistIdFinal.value) {
     query.playlistId = playlistIdFinal.value
   }
@@ -948,26 +776,6 @@ const watchVideoRouterLink = computed(() => ({
   query: watchPageLinkQuery.value,
 }))
 
-/** @type {import('vue').ComputedRef<boolean>} */
-const useDeArrowTitles = computed(() => store.getters.getUseDeArrowTitles)
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const useDeArrowThumbnails = computed(() => store.getters.getUseDeArrowThumbnails)
-
-const deArrowChangedContent = computed(() => {
-  return (useDeArrowThumbnails.value && deArrowCache.value?.thumbnail) ||
-      (useDeArrowTitles.value && deArrowCache.value?.title &&
-        props.data.title.localeCompare(deArrowCache.value.title, undefined, { sensitivity: 'accent' }) !== 0)
-})
-
-const deArrowToggleTitle = computed(() => {
-  return deArrowTogglePinned.value
-    ? t('Video.DeArrow.Show Modified Details')
-    : t('Video.DeArrow.Show Original Details')
-})
-
-const deArrowCache = computed(() => store.getters.getDeArrowCache[id.value])
-
 const disableChannelLinks = computed(() => store.getters.getDisableChannelLinks)
 
 /**
@@ -980,70 +788,12 @@ function handleWatchPageLinkClick(event) {
   }
 }
 
-async function fetchDeArrowThumbnail() {
-  if (thumbnailPreference.value === 'hidden') { return }
-
-  const videoId = id.value
-  const thumbnail = await deArrowThumbnail(videoId, deArrowCache.value.thumbnailTimestamp)
-
-  if (thumbnail) {
-    const deArrowCacheClone = deepCopy(deArrowCache.value)
-    deArrowCacheClone.thumbnail = thumbnail
-    store.commit('addThumbnailToDeArrowCache', deArrowCacheClone)
-  }
-}
-
-const debounceGetDeArrowThumbnail = debounce(fetchDeArrowThumbnail, 1000)
-
-async function fetchDeArrowData() {
-  const videoId = id.value
-  const cacheData = { videoId, title: null, videoDuration: null, thumbnail: null, thumbnailTimestamp: null }
-
-  const data = await deArrowData(videoId)
-
-  if (Array.isArray(data?.titles) && data.titles.length > 0 && (data.titles[0].locked || data.titles[0].votes >= 0)) {
-    // remove dearrow formatting markers https://github.com/ajayyy/DeArrow/blob/0da266485be902fe54259214c3cd7c942f2357c5/src/titles/titleFormatter.ts#L460
-    cacheData.title = data.titles[0].title.replaceAll(/(^|\s)>(\S)/g, '$1$2').trim()
-  }
-
-  if (Array.isArray(data?.thumbnails) && data.thumbnails.length > 0 && (data.thumbnails[0].locked || data.thumbnails[0].votes >= 0)) {
-    cacheData.thumbnailTimestamp = data.thumbnails[0].timestamp
-  } else if (data?.videoDuration != null) {
-    cacheData.thumbnailTimestamp = data.videoDuration * data.randomTime
-  }
-
-  cacheData.videoDuration = data?.videoDuration ? Math.floor(data.videoDuration) : null
-
-  // Save data to cache whether data available or not to prevent duplicate requests
-  store.commit('addVideoToDeArrowCache', cacheData)
-
-  // fetch dearrow thumbnails if enabled
-  if (showDeArrowThumbnail.value && deArrowCache.value?.thumbnail === null) {
-    debounceGetDeArrowThumbnail()
-  }
-}
-
-function toggleDeArrow() {
-  if (!deArrowChangedContent.value) {
-    return
-  }
-
-  deArrowTogglePinned.value = !deArrowTogglePinned.value
-
-  if (useDeArrowTitles.value) {
-    showDeArrowTitle.value = !showDeArrowTitle.value
-  }
-
-  if (useDeArrowThumbnails.value) {
-    showDeArrowThumbnail.value = !showDeArrowThumbnail.value
-  }
-}
-
 function handleExternalPlayer() {
   emit('pause-player')
 
   const payload = {
     videoId: id.value,
+    ...(props.data.page != null && props.data.page > 1 ? { page: props.data.page } : {}),
     playlistId: playlistIdFinal.value,
     startTime: watchProgress.value,
     playbackRate: defaultPlayback.value,
@@ -1073,68 +823,60 @@ function handleExternalPlayer() {
 }
 
 function parseVideoData() {
-  id.value = props.data.videoId
-  title.value = props.data.title
+  id.value = props.data.videoId ?? ''
+  title.value = props.data.title ?? ''
 
   channelName.value = props.data.author ?? null
   collaborators.value = props.data.collaborators ?? []
 
   if (props.data.authorId) {
-    channelId.value = props.data.authorId
+    channelId.value = String(props.data.authorId)
   } else if (collaborators.value.length > 0) {
-    // When video has collaborators, authorId is null and the first element in the collaborator array is the main author
-    channelId.value = collaborators.value[0].id
+    channelId.value = String(collaborators.value[0].id)
   } else {
     channelId.value = null
   }
 
-  if ((props.data.lengthSeconds === '' || props.data.lengthSeconds === '0:00') && historyEntryExists.value) {
+  if ((props.data.lengthSeconds === '' || props.data.lengthSeconds === '0:00' || props.data.lengthSeconds == null) && historyEntryExists.value) {
     lengthSeconds.value = historyEntry.value.lengthSeconds
     duration.value = formatDurationAsTimestamp(historyEntry.value.lengthSeconds)
-  } else {
+  } else if (typeof props.data.lengthSeconds === 'number') {
     lengthSeconds.value = props.data.lengthSeconds
     duration.value = formatDurationAsTimestamp(props.data.lengthSeconds)
+  } else {
+    lengthSeconds.value = 0
+    duration.value = ''
   }
 
-  description.value = props.data.description
+  description.value = props.data.description ?? ''
   isStation.value = props.data.isStation === true
   isPremiere.value = props.data.isPremiere === true
-  isLive.value = !isStation.value && (props.data.liveNow || props.data.lengthSeconds === undefined)
-  isUpcoming.value = props.data.isUpcoming || props.data.premiere
+  isLive.value = !isStation.value && (props.data.isLive === true || props.data.liveNow === true)
+  isUpcoming.value = Boolean(props.data.isUpcoming || props.data.premiere)
   isMusic.value = props.data.isMusic === true
-  is4k.value = props.data.is4k
-  is8k.value = props.data.is8k
-  isNew.value = props.data.isNew
-  isVr180.value = props.data.isVr180
-  isVr360.value = props.data.isVr360
-  is3D.value = props.data.is3d
-  hasCaptions.value = props.data.hasCaptions
-  isPremium.value = props.data.premium || false
-  viewCount.value = props.data.viewCount
+  is4k.value = Boolean(props.data.is4k)
+  is8k.value = Boolean(props.data.is8k)
+  isNew.value = Boolean(props.data.isNew)
+  isVr180.value = Boolean(props.data.isVr180)
+  isVr360.value = Boolean(props.data.isVr360)
+  is3D.value = Boolean(props.data.is3d)
+  hasCaptions.value = Boolean(props.data.hasCaptions)
+  isPremium.value = Boolean(props.data.premium)
+  viewCount.value = props.data.viewCount ?? null
 
-  if (props.data.premiereDate !== undefined) {
-    let premiereDate = props.data.premiereDate
-
-    // premiereDate will be a string when the subscriptions are restored from the cache
-    if (typeof premiereDate === 'string') {
-      premiereDate = new Date(premiereDate)
-    }
-    uploadedTime.value = premiereDate.toLocaleString([locale.value, 'en'])
-    published.value = premiereDate.getTime()
-  } else if (props.data.premiereTimestamp !== undefined) {
-    uploadedTime.value = new Date(props.data.premiereTimestamp * 1000).toLocaleString([locale.value, 'en'])
-    published.value = props.data.premiereTimestamp * 1000
-  } else if (typeof props.data.published === 'number' && !isLive.value && !isStation.value) {
+  uploadedTime.value = ''
+  published.value = undefined
+  if (typeof props.data.published === 'number' && props.data.published > 0 && !isLive.value && !isStation.value) {
     published.value = props.data.published
 
     if (inHistory.value) {
       uploadedTime.value = new Date(props.data.published).toLocaleDateString([locale.value, 'en'])
     } else {
-      // Use 30 days per month, just like calculatePublishedDate
       uploadedTime.value = getRelativeTimeFromDate(props.data.published, false)
     }
   }
 
+  hideViews.value = false
   if (hideVideoViews.value) {
     hideViews.value = true
   } else if (props.data.viewCount !== undefined && props.data.viewCount !== null) {
@@ -1154,16 +896,22 @@ const formattedViewCount = computed(() => {
   }
 })
 
+function buildVideoThumbnailsPayload() {
+  const thumbUrl = resolvedThumbnailUrl.value
+  return thumbUrl ? [{ url: thumbUrl }] : []
+}
+
 function markAsWatched() {
   const videoData = {
     videoId: id.value,
     title: title.value,
     author: channelName.value,
     authorId: channelId.value,
+    videoThumbnails: buildVideoThumbnailsPayload(),
     published: published.value,
     description: description.value,
     viewCount: viewCount.value,
-    lengthSeconds: props.data.lengthSeconds,
+    lengthSeconds: lengthSeconds.value,
     watchProgress: 0,
     timeWatched: Date.now(),
     isLive: false,
@@ -1199,12 +947,11 @@ function togglePlaylistPrompt() {
     title: title.value,
     author: channelName.value,
     authorId: channelId.value,
+    videoThumbnails: buildVideoThumbnailsPayload(),
     description: description.value,
     viewCount: viewCount.value,
-    lengthSeconds: props.data.lengthSeconds,
+    lengthSeconds: lengthSeconds.value,
     published: published.value,
-    premiereDate: props.data.premiereDate,
-    premiereTimestamp: props.data.premiereTimestamp,
   }
 
   store.dispatch('showAddToPlaylistPromptForManyVideos', { videos: [videoData] })
@@ -1273,10 +1020,9 @@ function addToQuickBookmarkPlaylist() {
     title: title.value,
     author: channelName.value,
     authorId: channelId.value,
-    lengthSeconds: props.data.lengthSeconds,
+    videoThumbnails: buildVideoThumbnailsPayload(),
+    lengthSeconds: lengthSeconds.value,
     published: published.value,
-    premiereDate: props.data.premiereDate,
-    premiereTimestamp: props.data.premiereTimestamp,
   }
 
   store.dispatch('addVideo', {
@@ -1284,7 +1030,6 @@ function addToQuickBookmarkPlaylist() {
     videoData,
   })
 
-  // TODO: Maybe show playlist name
   showToast(t('Video.Video has been saved'))
 }
 
@@ -1295,7 +1040,6 @@ function removeFromQuickBookmarkPlaylist() {
     videoId: id.value,
   })
 
-  // TODO: Maybe show playlist name
   showToast(t('Video.Video has been removed from your saved list'))
 }
 
@@ -1323,17 +1067,7 @@ function onDragStart(event) {
 }
 
 parseVideoData()
-
-showDeArrowTitle.value = useDeArrowTitles.value
-showDeArrowThumbnail.value = useDeArrowThumbnails.value
-
-if ((showDeArrowTitle.value || showDeArrowThumbnail.value) && !deArrowCache.value) {
-  fetchDeArrowData()
-}
-
-if (showDeArrowThumbnail.value && deArrowCache.value && deArrowCache.value.thumbnail == null) {
-  debounceGetDeArrowThumbnail()
-}
+watch(() => props.data, parseVideoData)
 </script>
 
 <style scoped src="./FtListVideo.scss" lang="scss" />

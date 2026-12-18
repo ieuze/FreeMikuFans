@@ -131,10 +131,6 @@ const forbiddenTitles = computed(() => {
   return JSON.parse(store.getters.getForbiddenTitles.toLowerCase())
 })
 
-const hideChannelsBasedOnText = computed(() => {
-  return store.getters.getHideChannelsBasedOnText
-})
-
 const shouldBeVisible = computed(() => {
   const lowerCaseTitle = props.data.title?.toLowerCase()
   const lowerCaseAuthor = props.data.author?.toLowerCase()
@@ -143,7 +139,7 @@ const shouldBeVisible = computed(() => {
     (props.data.collaborators?.length > 0 && channelsHiddenIdSet.value.has(props.data.collaborators[0].id)) ||
     channelsHiddenIdSet.value.has(props.data.author) ||
     (lowerCaseTitle && forbiddenTitles.value.some((text) => lowerCaseTitle.includes(text))) ||
-    (hideChannelsBasedOnText.value && lowerCaseAuthor && forbiddenTitles.value.some((text) => lowerCaseAuthor.includes(text))))
+    (lowerCaseAuthor && forbiddenTitles.value.some((text) => lowerCaseAuthor.includes(text))))
 })
 
 /**
