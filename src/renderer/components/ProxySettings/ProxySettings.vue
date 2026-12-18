@@ -189,9 +189,9 @@ const proxyUrl = computed(() => {
 const SUPPORTED_LANGS = ['en', 'ru', 'de', 'es', 'pt-BR', 'fr', 'zh-CN', 'ja']
 
 const localeToUse = computed(() => {
-  const freeTubeLang = locale.value
+  const appLocale = locale.value
 
-  return SUPPORTED_LANGS.find(lang => freeTubeLang === lang) ?? SUPPORTED_LANGS.find(lang => freeTubeLang.slice(0, 2) === lang.slice(0, 2))
+  return SUPPORTED_LANGS.find(lang => appLocale === lang) ?? SUPPORTED_LANGS.find(lang => appLocale.slice(0, 2) === lang.slice(0, 2))
 })
 
 const proxyTestUrl = computed(() => {

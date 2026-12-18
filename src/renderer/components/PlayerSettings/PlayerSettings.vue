@@ -5,14 +5,6 @@
     <div class="switchColumnGrid">
       <div class="switchColumn">
         <FtToggleSwitch
-          :label="t('Settings.Player Settings.Proxy Videos Through Invidious')"
-          :compact="true"
-          :default-value="showProxyVideosAsDisabled ? false : proxyVideos"
-          :disabled="showProxyVideosAsDisabled"
-          :tooltip="t('Tooltips.Player Settings.Proxy Videos Through Invidious')"
-          @change="updateProxyVideos"
-        />
-        <FtToggleSwitch
           :label="t('Settings.Player Settings.Turn on Subtitles by Default')"
           :compact="true"
           :default-value="enableSubtitlesByDefault"
@@ -168,6 +160,93 @@
       />
     </FtFlexBox>
     <br>
+    <div :data-settings-search-context="t('Settings.Player Settings.Danmaku.Danmaku Settings')">
+      <h4 class="groupTitle">
+        {{ t('Settings.Player Settings.Danmaku.Danmaku Settings') }}
+      </h4>
+      <FtFlexBox>
+        <FtToggleSwitch
+          :label="t('Settings.Player Settings.Danmaku.Enable Danmaku')"
+          :default-value="danmakuEnabled"
+          @change="updateDanmakuEnabled"
+        />
+      </FtFlexBox>
+      <div v-if="danmakuEnabled">
+        <FtFlexBox>
+          <FtSlider
+            :label="t('Settings.Player Settings.Danmaku.Opacity')"
+            :default-value="danmakuOpacityPercent"
+            :min-value="10"
+            :max-value="100"
+            :step="1"
+            value-extension="%"
+            @change="updateDanmakuOpacity"
+          />
+          <FtSlider
+            :label="t('Settings.Player Settings.Danmaku.Font Size')"
+            :default-value="danmakuFontSize"
+            :min-value="14"
+            :max-value="40"
+            :step="1"
+            value-extension="px"
+            @change="updateDanmakuFontSize"
+          />
+          <FtSlider
+            :label="t('Settings.Player Settings.Danmaku.Speed')"
+            :default-value="danmakuSpeed"
+            :min-value="0.5"
+            :max-value="2"
+            :step="0.1"
+            value-extension="x"
+            @change="updateDanmakuSpeed"
+          />
+          <FtSelect
+            :placeholder="t('Settings.Player Settings.Danmaku.Display Area')"
+            :value="danmakuAreaString"
+            :select-names="DANMAKU_AREA_NAMES"
+            :select-values="DANMAKU_AREA_VALUES"
+            :icon="['fas', 'display']"
+            @change="updateDanmakuArea"
+          />
+        </FtFlexBox>
+        <div class="switchColumnGrid">
+          <div class="switchColumn">
+            <FtToggleSwitch
+              :label="t('Settings.Player Settings.Danmaku.Hide Scrolling')"
+              :compact="true"
+              :default-value="danmakuHideScroll"
+              @change="updateDanmakuHideScroll"
+            />
+            <FtToggleSwitch
+              :label="t('Settings.Player Settings.Danmaku.Hide Top')"
+              :compact="true"
+              :default-value="danmakuHideTop"
+              @change="updateDanmakuHideTop"
+            />
+          </div>
+          <div class="switchColumn">
+            <FtToggleSwitch
+              :label="t('Settings.Player Settings.Danmaku.Hide Bottom')"
+              :compact="true"
+              :default-value="danmakuHideBottom"
+              @change="updateDanmakuHideBottom"
+            />
+          </div>
+        </div>
+        <FtFlexBox>
+          <FtInputTags
+            :label="t('Settings.Player Settings.Danmaku.Block Keywords')"
+            :tag-name-placeholder="t('Settings.Distraction Free Settings.Hide Videos, Playlists and Channels Containing Text Placeholder')"
+            :show-tags="showDanmakuBlockKeywords"
+            :tag-list="danmakuBlockKeywords"
+            :min-input-length="1"
+            @change="handleDanmakuBlockKeywords"
+            @toggle-show-tags="toggleShowDanmakuBlockKeywords"
+          />
+        </FtFlexBox>
+      </div>
+    </div>
+    <br>
     <FtFlexBox>
       <FtToggleSwitch
         :label="t('Settings.Player Settings.Screenshot.Enable')"
@@ -270,6 +349,7 @@ import FtSlider from '../FtSlider/FtSlider.vue'
 import FtFlexBox from '../ft-flex-box/ft-flex-box.vue'
 import FtButton from '../FtButton/FtButton.vue'
 import FtInput from '../FtInput/FtInput.vue'
+import FtInputTags from '../FtInputTags/FtInputTags.vue'
 import FtTooltip from '../FtTooltip/FtTooltip.vue'
 
 import store from '../../store/index'
@@ -278,20 +358,6 @@ const { t } = useI18n()
 
 /** @type {boolean} */
 const USING_ELECTRON = process.env.IS_ELECTRON
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const proxyVideos = computed(() => store.getters.getProxyVideos)
-
-const showProxyVideosAsDisabled = computed(() => {
-  return store.getters.getBackendPreference !== 'invidious' && !store.getters.getBackendFallback
-})
-
-/**
- * @param {boolean} value
- */
-function updateProxyVideos(value) {
-  store.dispatch('updateProxyVideos', value)
-}
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const enableSubtitlesByDefault = computed(() => store.getters.getEnableSubtitlesByDefault)
@@ -456,19 +522,21 @@ function updateDefaultViewingMode(value) {
   store.dispatch('updateDefaultViewingMode', value)
 }
 
-const FORMAT_VALUES = ['dash', 'legacy', 'audio']
+const FORMAT_VALUES = ['dash', 'audio']
 
 const formatNames = computed(() => [
   t('Settings.Player Settings.Default Media Format.Dash Formats'),
-  t('Settings.Player Settings.Default Media Format.Legacy Formats'),
   t('Settings.Player Settings.Default Media Format.Audio Formats')
 ])
 
-/** @type {import('vue').ComputedRef<'dash' | 'audio' |' legacy'>} */
-const defaultVideoFormat = computed(() => store.getters.getDefaultVideoFormat)
+/** @type {import('vue').ComputedRef<'dash' | 'audio'>} */
+const defaultVideoFormat = computed(() => {
+  const value = store.getters.getDefaultVideoFormat
+  return FORMAT_VALUES.includes(value) ? value : 'dash'
+})
 
 /**
- * @param {'dash' | 'legacy' | 'audio'} value
+ * @param {'dash' | 'audio'} value
  */
 function updateDefaultVideoFormat(value) {
   store.dispatch('updateDefaultVideoFormat', value)
@@ -587,6 +655,112 @@ function updateMaxVideoPlaybackRate(value) {
 }
 
 /** @type {import('vue').ComputedRef<boolean>} */
+const danmakuEnabled = computed(() => store.getters.getDanmakuEnabled ?? true)
+
+/**
+ * @param {boolean} value
+ */
+function updateDanmakuEnabled(value) {
+  store.dispatch('updateDanmakuEnabled', value)
+}
+
+/** @type {import('vue').ComputedRef<number>} */
+const danmakuOpacityPercent = computed(() => Math.round((store.getters.getDanmakuOpacity ?? 0.85) * 100))
+
+/**
+ * @param {number} value
+ */
+function updateDanmakuOpacity(value) {
+  store.dispatch('updateDanmakuOpacity', Number((value / 100).toFixed(2)))
+}
+
+/** @type {import('vue').ComputedRef<number>} */
+const danmakuFontSize = computed(() => store.getters.getDanmakuFontSize ?? 24)
+
+/**
+ * @param {number} value
+ */
+function updateDanmakuFontSize(value) {
+  store.dispatch('updateDanmakuFontSize', value)
+}
+
+/** @type {import('vue').ComputedRef<number>} */
+const danmakuSpeed = computed(() => store.getters.getDanmakuSpeed ?? 1)
+
+/**
+ * @param {number} value
+ */
+function updateDanmakuSpeed(value) {
+  store.dispatch('updateDanmakuSpeed', Number(value.toFixed(1)))
+}
+
+const DANMAKU_AREA_VALUES = ['0.25', '0.5', '0.75', '1']
+const DANMAKU_AREA_NAMES = ['25%', '50%', '75%', '100%']
+
+/** @type {import('vue').ComputedRef<string>} */
+const danmakuAreaString = computed(() => String(store.getters.getDanmakuArea ?? 0.75))
+
+/**
+ * @param {string} value
+ */
+function updateDanmakuArea(value) {
+  store.dispatch('updateDanmakuArea', parseFloat(value))
+}
+
+/** @type {import('vue').ComputedRef<boolean>} */
+const danmakuHideScroll = computed(() => store.getters.getDanmakuHideScroll ?? false)
+
+/**
+ * @param {boolean} value
+ */
+function updateDanmakuHideScroll(value) {
+  store.dispatch('updateDanmakuHideScroll', value)
+}
+
+/** @type {import('vue').ComputedRef<boolean>} */
+const danmakuHideTop = computed(() => store.getters.getDanmakuHideTop ?? false)
+
+/**
+ * @param {boolean} value
+ */
+function updateDanmakuHideTop(value) {
+  store.dispatch('updateDanmakuHideTop', value)
+}
+
+/** @type {import('vue').ComputedRef<boolean>} */
+const danmakuHideBottom = computed(() => store.getters.getDanmakuHideBottom ?? false)
+
+/**
+ * @param {boolean} value
+ */
+function updateDanmakuHideBottom(value) {
+  store.dispatch('updateDanmakuHideBottom', value)
+}
+
+const showDanmakuBlockKeywords = ref(true)
+
+function toggleShowDanmakuBlockKeywords() {
+  showDanmakuBlockKeywords.value = !showDanmakuBlockKeywords.value
+}
+
+/** @type {import('vue').ComputedRef<string[]>} */
+const danmakuBlockKeywords = computed(() => {
+  try {
+    const parsed = JSON.parse(store.getters.getDanmakuBlockKeywords || '[]')
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+})
+
+/**
+ * @param {string[]} value
+ */
+function handleDanmakuBlockKeywords(value) {
+  store.dispatch('updateDanmakuBlockKeywords', JSON.stringify(value))
+}
+
+/** @type {import('vue').ComputedRef<boolean>} */
 const enableScreenshot = computed(() => store.getters.getEnableScreenshot)
 
 /**
@@ -684,7 +858,7 @@ async function getScreenshotFilenameExample(pattern) {
       pattern: pattern || SCREENSHOT_DEFAULT_PATTERN,
       date: new Date(),
       playerTime: 123.456,
-      videoId: 'dQw4w9WgXcQ'
+      videoId: 'BV1xx411c7mD'
     })
 
     screenshotFilenameExample.value = `${filename}.${screenshotFormat.value}`

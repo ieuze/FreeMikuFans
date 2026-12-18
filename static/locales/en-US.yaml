@@ -79,6 +79,10 @@ Search Filters:
     Prioritize: Prioritize
     Most Relevant: Most Relevant
     Popularity: Popularity
+    Most Views: Most Views
+    Upload Date: Upload Date
+    Most Danmaku: Most Danmaku
+    Most Favorited: Most Favorited
   Time:
     Time: Time
     Any Time: Any Time
@@ -91,6 +95,7 @@ Search Filters:
     All Types: All Types
     Videos: Videos
     Channels: Channels
+    Anime: Anime
     Movies: Movies
     #& Playlists
   Duration:
@@ -99,6 +104,10 @@ Search Filters:
     '< 3 minutes': < 3 minutes
     '3 - 20 minutes': 3 - 20 minutes
     '> 20 minutes': '> 20 minutes'
+    '< 10 minutes': '< 10 minutes'
+    '10 - 30 minutes': '10 - 30 minutes'
+    '30 - 60 minutes': '30 - 60 minutes'
+    '> 60 minutes': '> 60 minutes'
   Features:
     Features: Features
     HD: HD
@@ -146,10 +155,22 @@ Channels:
   Unsubscribe Prompt: Are you sure you want to unsubscribe from "{channelName}"?
 Trending:
   Trending: Trending
+  All: All
+  Music: Music
+  Anime: Anime
   Gaming: Gaming
+  Knowledge: Knowledge
+  Tech: Tech
+  Life: Life
+  Dance: Dance
+  Movies: Movies
+  Entertainment: Entertainment
   Sports: Sports
   Trending Tabs: Trending Tabs
 Most Popular: Most Popular
+Popular:
+  Recommended: Recommended
+  Refresh Recommendations: Refresh
 Feed:
   Feed Last Updated: '{feedName} feed last updated: {date}'
   Refresh Feed: Refresh {subscriptionName}
@@ -285,8 +306,12 @@ Settings:
     Fallback to Non-Preferred Backend on Failure: Fallback to Non-Preferred Backend
       on Failure
     Enable Search Suggestions: Enable Search Suggestions
-    Open Deep Links In New Window: Open URLs Passed to FreeTube in a New Window
+    Open Deep Links In New Window: Open URLs Passed to FreeMikuFans in a New Window
     Minimize to system tray: Minimize to system tray
+    Bilibili Cookie: 'Bilibili Cookie (SESSDATA)'
+    Bilibili Cookie Placeholder: 'Optional SESSDATA value for AI subtitles & VIP quality'
+    Clear Cookie: Clear
+    Bilibili Cookie Note: 'Anonymous 1080p playback works without login. Supplying your SESSDATA cookie unlocks AI subtitles and VIP 4K/1080p60 streams.'
     Auto Load Next Page:
       Label: Auto Load Next Page
       Tooltip: Load additional pages and comments automatically.
@@ -330,7 +355,7 @@ Settings:
     Disable Smooth Scrolling: Disable Smooth Scrolling
     UI Scale: UI Scale
     Hide Side Bar Labels: Hide Side Bar Labels
-    Hide FreeTube Header Logo: Hide FreeTube Header Logo
+    Hide FreeTube Header Logo: Hide FreeMikuFans Header Logo
     Base Theme:
       Base Theme: Base Theme
       Black: Black
@@ -506,6 +531,17 @@ Settings:
       Error:
         Forbidden Characters: Forbidden Characters
         Empty File Name: Empty File Name
+    Danmaku:
+      Danmaku Settings: Danmaku Settings
+      Enable Danmaku: Enable Danmaku
+      Opacity: Danmaku Opacity
+      Font Size: Danmaku Font Size
+      Speed: Danmaku Speed
+      Display Area: Display Area
+      Hide Scrolling: Hide Scrolling Danmaku
+      Hide Top: Hide Top Danmaku
+      Hide Bottom: Hide Bottom Danmaku
+      Block Keywords: Blocked Danmaku Keywords
   External Player Settings:
     External Player Settings: External Player
     External Player: External Player
@@ -560,7 +596,7 @@ Settings:
       Watch Page: Watch Page
       General: General
     Hide Video Views: Hide Video Views
-    Hide Video Likes And Dislikes: Hide Video Likes And Dislikes
+    Hide Video Likes And Dislikes: Hide Video Likes
     Hide Channel Subscribers: Hide Channel Subscribers
     Hide Comment Likes: Hide Comment Likes
     Hide Recommended Videos: Hide Recommended Videos
@@ -580,7 +616,7 @@ Settings:
     Hide Chapters: Hide Chapters
     Hide Channels: Hide Videos From Channels
     Hide Channels Disabled Message: Some channels were blocked using ID and weren't processed. Feature is blocked while those IDs are updating
-    Hide Channels Placeholder: Channel ID
+    Hide Channels Placeholder: 'Channel ID (Bilibili UID / mid)'
     Hide Channels Invalid: Channel ID provided was invalid
     Hide Channels API Error: Error retrieving user with the ID provided. Please check again if the ID is correct.
     Hide Channels Already Exists: Channel ID already exists
@@ -614,6 +650,7 @@ Settings:
     Settings File: Settings File
     Export Subscriptions: Export Subscriptions
     Export FreeTube: Export FreeTube
+    Export FreeMikuFans: Export FreeMikuFans
     Export YouTube: Export YouTube
     Export NewPipe: Export NewPipe
     Import History: Import History
@@ -664,7 +701,7 @@ Settings:
     Manage Subscriptions: Manage Subscriptions
   Proxy Settings:
     Proxy Settings: Proxy
-    Proxy Warning: FreeTube doesn't have a built-in proxy but can connect to an external proxy, such as one running on your machine like Tor or an external proxy such-as a SOCKS5 proxy provided by some VPNs. If enabled, make sure your proxy/Tor is configured properly, or FreeTube won't be able to fetch any data.
+    Proxy Warning: FreeMikuFans doesn't have a built-in proxy but can connect to an external proxy, such as one running on your machine like Tor or an external proxy such as a SOCKS5 proxy provided by some VPNs. If enabled, make sure your proxy/Tor is configured properly, or FreeMikuFans won't be able to fetch any data.
     Enable Tor / Proxy: Enable Tor / Proxy
     Proxy Protocol: Proxy Protocol
     Proxy Host: Proxy Host
@@ -682,7 +719,9 @@ Settings:
   SponsorBlock Settings:
     SponsorBlock Settings: SponsorBlock
     Enable SponsorBlock: Enable SponsorBlock
-    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': SponsorBlock API Url (Default is https://sponsor.ajay.app)
+    BilibiliSponsorBlock Description: 'BilibiliSponsorBlock (bsbsb.top) skips sponsor segments in Bilibili videos.'
+    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': 'SponsorBlock API Url (Default is https://bsbsb.top)'
+    'SponsorBlock API Url (Default is https://bsbsb.top)': 'SponsorBlock API Url (Default is https://bsbsb.top)'
     Notify when sponsor segment is skipped: Notify when sponsor segment is skipped
     UseDeArrowTitles: Use DeArrow Video Titles
     UseDeArrowThumbnails: Use DeArrow for thumbnails
@@ -697,8 +736,7 @@ Settings:
     Excluded Channels:
       Disabled Message: Some channels were excluded using ID and weren't processed. Feature is blocked while those IDs are updating
       Excluded Channels: Excluded Channels
-      Tooltip: Enter a channel ID to have SponsorBlock disabled. Sponsor segments in videos from this channel won't be skipped.
-        The channel ID entered must be a complete match and is case sensitive.
+      Tooltip: Enter a Bilibili channel ID (numeric mid) to have SponsorBlock disabled. Sponsor segments in videos from this channel won't be skipped.
   Parental Control Settings:
     Parental Control Settings: Parental Control
     Hide Unsubscribe Button: Hide Unsubscribe Button
@@ -742,7 +780,8 @@ About:
   room rules: room rules
   Translate: Translate
   Credits: Credits
-  FreeTube is made possible by {creditsPageLink}: FreeTube is made possible by {creditsPageLink}
+  FreeMikuFans Description: 'FreeMikuFans is an open-source privacy-respecting desktop Bilibili client based on FreeTube.'
+  FreeTube is made possible by {creditsPageLink}: 'FreeMikuFans is based on {creditsPageLink}.'
   these people and projects: these people and projects
   Donate: Donate
 
@@ -936,6 +975,18 @@ Video:
   Streamed on: Streamed on
   Started streaming on: Started streaming on
   Reload Page: Reload Page
+  Parts: Parts
+  Collection: Collection
+  Bilibili Error: Failed to load Bilibili data
+  Counts:
+    Coins: '{count} coins'
+    Favorites: '{count} favorites'
+    Danmaku: '{count} danmaku'
+  Danmaku:
+    Danmaku: Danmaku
+    Danmaku is on: Danmaku is on
+    Danmaku is off: Danmaku is off
+    Toggle Danmaku: Toggle Danmaku
   DeArrow:
     Show Original Details: Show Original Details
     Show Modified Details: Show Modified Details
@@ -1040,6 +1091,8 @@ Share:
   Open Link: Open Link
   Copy Embed: Copy Embed
   Open Embed: Open Embed
+  Open in Bilibili: Open in Bilibili
+  Copy Bilibili Link: Copy Bilibili Link
   # On Click
   Invidious URL copied to clipboard: Invidious URL copied to clipboard
   Invidious Embed URL copied to clipboard: Invidious Embed URL copied to clipboard
@@ -1094,23 +1147,22 @@ Tooltips:
     Fallback to Non-Preferred Backend on Failure: When your preferred API has a problem,
       FreeTube will automatically attempt to use your non-preferred API as a fallback
       method when enabled.
-    Thumbnail Preference: All thumbnails throughout FreeTube will be replaced with
+    Thumbnail Preference: All thumbnails throughout FreeMikuFans will be replaced with
       a frame of the video, blurred or hidden instead of the default thumbnail.
     Invidious Instance: The Invidious instance that FreeTube will connect to for API
       calls. Changes to this setting apply only to the current window unless you set this instance as the default.
     Region for Trending: The region of trends allows you to pick which country's trending
       videos you want to have displayed.
     External Link Handling: |
-      Choose the default behavior when a link, which cannot be opened in FreeTube, is clicked.
-      By default FreeTube will open the clicked link in your default browser.
-    Open Deep Links In New Window: URLs passed to FreeTube, such as by redirect
+      Choose the default behavior when a link, which cannot be opened in FreeMikuFans, is clicked.
+      By default FreeMikuFans will open the clicked link in your default browser.
+    Open Deep Links In New Window: URLs passed to FreeMikuFans, such as by redirect
       browser extensions or command line arguments, are opened in a new window.
   Player Settings:
     Proxy Videos Through Invidious: Will connect to Invidious to serve videos instead
       of making a direct connection to YouTube.
     Default Media Format: Set the formats used when a video plays. DASH formats can
-      play higher qualities. Legacy formats are limited to a max of 360p but use less
-      bandwidth. Audio formats are audio only streams.
+      play higher qualities. Audio formats are audio only streams.
     Scroll Playback Rate Over Video Player: While the cursor is over the video, press and
       hold the Control key (Command Key on Mac) and scroll the mouse wheel forwards or backwards to control
       the playback rate. Press and hold the Control key (Command Key on Mac) and left click the mouse
@@ -1118,8 +1170,8 @@ Tooltips:
     Skip by Scrolling Over Video Player: Use the scroll wheel to skip through the video, MPV style.
   External Player Settings:
     External Player: Choosing an external player will display an icon, for opening the
-      video (playlist if supported) in the external player, on the thumbnail. Warning, Invidious settings do not affect external players.
-    Custom External Player Executable: By default, FreeTube will assume that the chosen external
+      video (playlist if supported) in the external player, on the thumbnail.
+    Custom External Player Executable: By default, FreeMikuFans will assume that the chosen external
       player can be found via the PATH environment variable. If needed, a custom path can
       be set here.
     Ignore Warnings: Suppress warnings for when the current external player does not support
@@ -1130,16 +1182,15 @@ Tooltips:
     Custom External Player Arguments: Any custom command line arguments you want to be passed on to the external player.
     DefaultCustomArgumentsTemplate: "(Default: '{defaultCustomArguments}')"
   Distraction Free Settings:
-    Hide Channels: Enter a channel ID to hide all videos, playlists and the channel itself from appearing in search, trending, most popular and recommended.
-       The channel ID entered must be a complete match and is case sensitive.
+    Hide Channels: Enter a Bilibili channel ID (numeric mid) to hide all videos, playlists and the channel itself from appearing in search, trending, most popular and recommended.
     Hide Subscriptions Live: 'This setting is overridden by the app-wide "{appWideSetting}" setting, in the "{subsection}" section of the "{settingsSection}"'
-    Hide Videos, Playlists and Channels Containing Text: Enter a word, word fragment, or phrase (case insensitive) to hide all videos, playlists and channels whose original titles contain it throughout all of FreeTube, excluding only History, Your Playlists, and videos inside of playlists.
-    Hide Videos on Watch: 'Hides watched videos from the Videos, Shorts, and Live tabs on the Subscription and Channel pages. This does not affect the Home tab on Channel pages'
+    Hide Videos, Playlists and Channels Containing Text: Enter a word, word fragment, or phrase (case insensitive) to hide all videos, playlists and channels whose original titles contain it throughout all of FreeMikuFans, excluding only History, Your Playlists, and videos inside of playlists.
+    Hide Videos on Watch: 'Hides watched videos on the Subscription and Channel pages.'
   Subscription Settings:
     Fetch Feeds from RSS: When enabled, FreeTube will use RSS instead of its default
       method for grabbing your subscription feed. RSS is faster and prevents IP blocking,
       but doesn't provide certain information like video duration, live status or posts
-    Fetch Automatically: When enabled, FreeTube will automatically fetch
+    Fetch Automatically: When enabled, FreeMikuFans will automatically fetch
       your subscription feed on startup and when a new window is opened.
   Experimental Settings:
     Replace HTTP Cache: Disables Electron's disk based HTTP cache and enables a custom in-memory image cache. Will lead to increased RAM usage.
@@ -1156,7 +1207,7 @@ Falling back to Local API: Falling back to Local API
 This video is unavailable because of missing formats. This can happen due to country unavailability.: This
   video is unavailable because of missing formats. This can happen due to country
   unavailability.
-Unknown YouTube url type, cannot be opened in app: Unknown YouTube url type, cannot be opened in app
+Unknown YouTube url type, cannot be opened in app: Unknown Bilibili URL type, cannot be opened in app
 Loop is now disabled: Loop is now disabled
 Loop is now enabled: Loop is now enabled
 Shuffle is now disabled: Shuffle is now disabled
@@ -1267,3 +1318,4 @@ KeyboardShortcutPrompt:
   End: Seek to the end of the video
   Skip to Next Video: Skip to the next video in a playlist or next recommended video
   Skip to Previous Video: Skip to the previous video in a playlist
+  Toggle Danmaku: Toggle Danmaku

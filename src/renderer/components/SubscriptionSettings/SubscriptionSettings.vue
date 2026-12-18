@@ -12,13 +12,6 @@
           @change="updateFetchSubscriptionsAutomatically"
         />
         <FtToggleSwitch
-          :label="$t('Settings.Subscription Settings.Fetch Feeds from RSS')"
-          :default-value="useRssFeeds"
-          :tooltip="$t('Tooltips.Subscription Settings.Fetch Feeds from RSS')"
-          compact
-          @change="updateUseRssFeeds"
-        />
-        <FtToggleSwitch
           :label="$t('Settings.Subscription Settings.Confirm Before Unsubscribing')"
           :default-value="unsubscriptionPopupStatus"
           compact
@@ -38,7 +31,7 @@
             :default-value="onlyShowLatestFromChannelNumber"
             :disabled="!onlyShowLatestFromChannel"
             :min-value="1"
-            :max-value="useRssFeeds ? 15 : 30"
+            :max-value="30"
             :step="1"
             @change="updateOnlyShowLatestFromChannelNumber"
           />
@@ -65,20 +58,6 @@ const fetchSubscriptionsAutomatically = computed(() => store.getters.getFetchSub
  */
 function updateFetchSubscriptionsAutomatically(value) {
   store.dispatch('updateFetchSubscriptionsAutomatically', value)
-}
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const useRssFeeds = computed(() => store.getters.getUseRssFeeds)
-
-/**
- * @param {boolean} value
- */
-function updateUseRssFeeds(value) {
-  store.dispatch('updateUseRssFeeds', value)
-  const max = value ? 15 : 30
-  if (onlyShowLatestFromChannelNumber.value > max) {
-    updateOnlyShowLatestFromChannelNumber(max)
-  }
 }
 
 /** @type {import('vue').ComputedRef<boolean>} */
