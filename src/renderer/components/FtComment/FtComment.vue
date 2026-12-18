@@ -14,7 +14,7 @@
         class="commentThumbnailHidden"
         dir="auto"
       >
-        {{ comment.author.substring(1, 2) }}
+        {{ comment.author.substring(0, 1) }}
       </div>
       <img
         v-else
@@ -47,14 +47,6 @@
         {{ comment.author }}
       </component>
       <img
-        v-if="comment.isMember"
-        :src="comment.memberIconUrl"
-        :title="$t('Comments.Member')"
-        :aria-label="$t('Comments.Member')"
-        class="commentMemberIcon"
-        alt=""
-      >
-      <img
         v-if="isSubscribedToChannel(comment.authorId)"
         :title="$t('Comments.Subscribed')"
         :aria-label="$t('Comments.Subscribed')"
@@ -70,6 +62,27 @@
       :input-html="comment.text"
       @timestamp-event="onTimestamp"
     />
+    <div
+      v-if="comment.pictures && comment.pictures.length > 0"
+      class="commentPictures"
+    >
+      <a
+        v-for="(pic, picIndex) in comment.pictures"
+        :key="picIndex"
+        :href="pic.src"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="commentPictureLink"
+        :aria-label="t('Share.Open Link')"
+      >
+        <img
+          :src="pic.src"
+          alt=""
+          loading="lazy"
+          class="commentPictureImg"
+        >
+      </a>
+    </div>
     <p class="commentLikeCount">
       <template
         v-if="!hideCommentLikes"
@@ -100,7 +113,7 @@
         />
       </span>
       <span
-        v-if="showReplies || hasReplies && !repliesLoading"
+        v-if="!isReply && (showReplies || (hasReplies && !repliesLoading))"
         class="commentMoreReplies"
         role="button"
         tabindex="0"
@@ -112,7 +125,7 @@
         </span>
       </span>
       <span
-        v-else-if="hasReplies && repliesLoading"
+        v-else-if="!isReply && hasReplies && repliesLoading"
         class="commentLoadingMoreReplies"
         tabindex="0"
       >
@@ -122,33 +135,33 @@
       </span>
     </p>
     <div
-      v-if="showReplies"
+      v-if="!isReply && showReplies"
       class="commentReplies"
     >
       <FtComment
         v-for="(reply, replyIndex) in replies"
         :id="id + '-' + replyIndex"
-        :key="replyIndex"
+        :key="reply.rpidStr || reply.id || replyIndex"
         :comment="reply"
+        :aid="aid"
+        :channel-id="channelId"
         :channel-name="channelName"
         :channel-thumbnail="channelThumbnail"
-        :autoload-this-reply-level="!!reply.replyLevel && !autoloadThisReplyLevel"
-        :can-fallback-to-invidious="canFallbackToInvidious"
-        :get-invidious-comment-replies="getInvidiousCommentReplies"
+        :is-reply="true"
         @timestamp-event="onTimestamp"
       />
       <div
-        v-if="replyToken && !repliesLoading"
+        v-if="hasMoreReplies && !repliesLoading"
         class="showMoreReplies"
         role="button"
         tabindex="0"
-        @click="getCommentReplies"
-        @keydown.enter.space.prevent="getCommentReplies"
+        @click="loadMoreReplies"
+        @keydown.enter.space.prevent="loadMoreReplies"
       >
         <span>{{ t('Comments.Show More Replies') }}</span>
       </div>
       <div
-        v-else-if="replyToken && repliesLoading"
+        v-else-if="hasMoreReplies && repliesLoading"
         class="loadingMoreReplies"
         tabindex="0"
       >
@@ -159,37 +172,36 @@
 </template>
 
 <script setup>
+import autolinker from 'autolinker'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import FtTimestampCatcher from '../FtTimestampCatcher.vue'
 
 import store from '../../store/index'
 
-import { copyToClipboard, formatNumber, isNumberRounded, showToast } from '../../helpers/utils'
-import { parseLocalComment } from '../../helpers/api/local'
+import { copyToClipboard, formatNumber, getRelativeTimeFromDate, isNumberRounded, showToast } from '../../helpers/utils'
+import { getBilibiliCommentReplies } from '../../helpers/api/bilibili'
 
 const { t } = useI18n()
 
-/**
- * @import { ComputedRef, PropType, ShallowRef } from 'vue'
- *
- * @import { InvidiousComment } from '../../helpers/api/invidious')
- * @import { LocalComment } from '../../helpers/api/local'
- *
- * @typedef {InvidiousComment | LocalComment} Comment
- * @exports Comment
- */
 const props = defineProps({
   id: {
     type: String,
     required: true
   },
   comment: {
-    /** @type {PropType<Comment>} */
     type: Object,
     required: true
+  },
+  aid: {
+    type: [Number, String],
+    default: null
+  },
+  channelId: {
+    type: String,
+    default: ''
   },
   channelName: {
     type: String,
@@ -199,27 +211,14 @@ const props = defineProps({
     type: String,
     required: true
   },
-  autoloadThisReplyLevel: {
+  isReply: {
     type: Boolean,
     default: false
-  },
-  getInvidiousCommentReplies: {
-    /** @type {PropType<(replyToken: string) => Promise<{commentData: InvidiousComment[], continuation?: string} | null>>} */
-    type: Function,
-    required: true
-  },
-  canFallbackToInvidious: {
-    type: Boolean,
-    required: true
   }
 })
 
-const formattedLikeCount = computed(() => {
-  const likes = props.comment.likes
-  return likes && isNumberRounded(likes) ? formatNumber(likes, { notation: 'compact' }) : likes || ''
-})
-
 const emit = defineEmits(['timestamp-event'])
+
 /**
  * @param {number} timestamp
  */
@@ -227,25 +226,32 @@ function onTimestamp(timestamp) {
   emit('timestamp-event', timestamp)
 }
 
+const formattedLikeCount = computed(() => {
+  const likes = props.comment.likes
+  return likes && isNumberRounded(likes) ? formatNumber(likes, { notation: 'compact' }) : likes || ''
+})
+
 const showReplies = ref(false)
 const repliesLoading = ref(false)
-const replyToken = shallowRef(props.comment.replyToken)
-/** @type {ShallowRef<Comment[]>} */
+const replyPage = ref(0)
+const hasMoreReplies = ref(false)
+
+/** @type {import('vue').ShallowRef<object[]>} */
 const replies = shallowRef([])
 
-/** @type {ComputedRef<boolean>} */
+/** @type {import('vue').ComputedRef<boolean>} */
 const hideCommentLikes = computed(() => {
   return store.getters.getHideCommentLikes
 })
 
-/** @type {ComputedRef<boolean>} */
+/** @type {import('vue').ComputedRef<boolean>} */
 const hideCommentPhotos = computed(() => {
   return store.getters.getHideCommentPhotos
 })
 
 const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
 
-/** @type {ComputedRef<Set<string>>} */
+/** @type {import('vue').ComputedRef<Set<string>>} */
 const subscribedChannelIds = computed(() => {
   return store.getters.getActiveProfile.subscriptions.reduce((set, channel) => {
     return set.add(channel.id)
@@ -259,132 +265,160 @@ function isSubscribedToChannel(channelId) {
   return subscribedChannelIds.value.has(channelId)
 }
 
+const totalReplyCount = computed(() => {
+  return Number(props.comment.numReplies ?? props.comment.replyCount ?? props.comment.replies?.length ?? 0)
+})
+
+const hasReplies = computed(() => {
+  return !props.isReply && (totalReplyCount.value > 0 || (props.comment.replies?.length ?? 0) > 0)
+})
+
 const toggleCommentRepliesText = computed(() => {
-  const channelName = props.channelName
-  const replyCount = props.comment.numReplies
+  const replyCount = totalReplyCount.value
 
   if (showReplies.value) {
-    // When the reply count is unknown, show plural form
-    return t('Comments.Hide Replies', replyCount == null ? Number.MAX_VALUE : replyCount)
+    return t('Comments.Hide Replies', replyCount || Number.MAX_VALUE)
   }
 
-  if (replyCount == null) {
+  if (!replyCount) {
     return t('Comments.Show Replies')
   }
 
   const formattedReplyCount = isNumberRounded(replyCount) ? formatNumber(replyCount, { notation: 'compact' }) : replyCount
-
-  if (props.comment.hasOwnerReplied) {
-    if (replyCount > 1) {
-      return t('Comments.View {replyCount} replies from {channelName} and others', { replyCount: formattedReplyCount, channelName })
-    }
-
-    return t('Comments.View 1 reply from {channelName}', { channelName })
-  }
-
   return t('Comments.View {replyCount} replies', { replyCount: formattedReplyCount }, replyCount)
 })
 
-const hasReplies = computed(() => {
-  return props.comment.hasReplyToken || props.comment.numReplies > 0
-})
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function formatReplyHtml(text) {
+  const escaped = String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+  return autolinker.link(escaped)
+}
 
-onMounted(() => {
-  if (!props.autoloadThisReplyLevel || !hasReplies.value) return
-  toggleCommentReplies()
-})
+/**
+ * @param {object} reply
+ */
+function normalizeReplyForView(reply) {
+  const rpidStr = String(reply.rpidStr || reply.id || '')
+  const authorId = String(reply.authorId || '')
+  const publishedMs = reply.published || ((reply.ctime || 0) * 1000)
+
+  return {
+    id: rpidStr,
+    rpidStr,
+    oid: reply.oid || props.comment.oid || props.aid,
+    author: reply.author || '',
+    authorId,
+    authorThumb: reply.authorThumb || '',
+    text: formatReplyHtml(reply.text),
+    pictures: Array.isArray(reply.pictures) ? reply.pictures : [],
+    likes: reply.likes || 0,
+    ctime: reply.ctime || 0,
+    time: reply.time || (publishedMs > 0 ? getRelativeTimeFromDate(publishedMs, false) : ''),
+    isPinned: false,
+    isHearted: Boolean(reply.isHearted),
+    isOwner: Boolean(reply.isOwner || (props.channelId && authorId === String(props.channelId))),
+    numReplies: 0,
+    replies: [],
+  }
+}
 
 function toggleCommentReplies() {
-  if (showReplies.value || replies.value.length > 0) {
-    showReplies.value = !showReplies.value
-  } else {
-    getCommentReplies()
+  if (showReplies.value) {
+    showReplies.value = false
+    return
   }
+
+  if (replies.value.length > 0) {
+    showReplies.value = true
+    return
+  }
+
+  const previewReplies = Array.isArray(props.comment.replies) ? props.comment.replies : []
+  if (previewReplies.length > 0 && previewReplies.length >= totalReplyCount.value) {
+    replies.value = previewReplies
+    hasMoreReplies.value = false
+    showReplies.value = true
+    return
+  }
+
+  loadMoreReplies()
 }
 
-async function getCommentReplies() {
-  if (repliesLoading.value) return
+async function loadMoreReplies() {
+  if (repliesLoading.value) { return }
+
+  const targetOid = props.comment.oid || props.aid
+  const rootRpid = String(props.comment.rpidStr || props.comment.id || '')
+  if (!targetOid || !rootRpid) {
+    replies.value = Array.isArray(props.comment.replies) ? props.comment.replies : []
+    hasMoreReplies.value = false
+    showReplies.value = true
+    return
+  }
 
   repliesLoading.value = true
+  const nextPage = replyPage.value + 1
 
-  if (props.comment.dataType === 'bilibili') {
-    // Bilibili API already includes replies in the initial response
-    replies.value = props.comment.replies || []
-    showReplies.value = true
-  } else if (!process.env.SUPPORTS_LOCAL_API || props.comment.dataType === 'invidious') {
-    await getCommentRepliesInvidious()
-  } else {
-    await getCommentRepliesLocal()
-  }
-
-  repliesLoading.value = false
-}
-
-async function getCommentRepliesLocal() {
   try {
-    let commentThread = /** @type {LocalComment['replyToken']} */ (replyToken.value)
-    if (commentThread == null) return
+    const result = await getBilibiliCommentReplies(targetOid, rootRpid, nextPage)
+    const fetched = (result.replies || []).map((reply) => normalizeReplyForView(reply))
 
-    /**
-     * @typedef {Awaited<ReturnType<
-     *   NonNullable<typeof commentThread>['getContinuation']
-     * >>} CommentsContinuation
-     */
-    /**
-     * @param {NonNullable<typeof commentThread>} _
-     * @return {_ is CommentsContinuation}
-     */
-    function isContinuation(_) {
-      return replies.value.length > 0
-    }
-
-    /** @param {CommentsContinuation['replies']} subThreads */
-    function processReplies(subThreads) {
-      return subThreads.reduce((replies, subThread) => {
-        return subThread.comment ? replies.concat(parseLocalComment(subThread.comment, subThread)) : replies
-      }, /** @type {LocalComment[]} */ ([]))
-    }
-
-    if (isContinuation(commentThread)) {
-      commentThread = await commentThread.getContinuation()
-      replies.value = replies.value.concat(processReplies(commentThread.replies))
-    } else {
-      if (!commentThread.is_prepopulated) {
-        await commentThread.getReplies()
+    const seen = new Set(replies.value.map((r) => r.rpidStr).filter(Boolean))
+    const appended = []
+    for (const item of fetched) {
+      if (!item.rpidStr || !seen.has(item.rpidStr)) {
+        if (item.rpidStr) { seen.add(item.rpidStr) }
+        appended.push(item)
       }
-      replies.value = commentThread.replies ? processReplies(commentThread.replies) : []
     }
 
-    if (commentThread.has_continuation) {
-      replyToken.value = commentThread
-    } else {
-      replyToken.value = null
-    }
-
+    replies.value = replies.value.concat(appended)
+    replyPage.value = nextPage
+    hasMoreReplies.value = Boolean(result.hasMore && appended.length > 0)
     showReplies.value = true
   } catch (err) {
     console.error(err)
-    const errorMessage = t('Local API Error (Click to copy)')
-    showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
-    })
-    if (props.canFallbackToInvidious) {
-      showToast(t('Falling back to Invidious API'))
-      await getCommentRepliesInvidious()
+    if (replies.value.length === 0 && Array.isArray(props.comment.replies) && props.comment.replies.length > 0) {
+      replies.value = props.comment.replies
+      hasMoreReplies.value = false
+      showReplies.value = true
+    } else {
+      const errorMessage = t('Video.Bilibili Error')
+      showToast(`${errorMessage}: ${err}`, 10000, () => {
+        copyToClipboard(String(err))
+      })
     }
+  } finally {
+    repliesLoading.value = false
   }
 }
-
-async function getCommentRepliesInvidious() {
-  const fetchReplies = await props.getInvidiousCommentReplies(replyToken.value)
-  if (!fetchReplies) return
-
-  const { commentData, continuation } = fetchReplies
-  replies.value = replies.value.concat(commentData)
-  showReplies.value = true
-  replyToken.value = continuation ?? ''
-}
-
 </script>
 
 <style scoped src="./FtComment.css" />
+<style scoped>
+.commentPictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 6px;
+  margin-inline-start: calc(var(--comment-thumb-size) + 10px);
+}
+
+.commentPictureLink {
+  display: inline-block;
+}
+
+.commentPictureImg {
+  border-radius: 6px;
+  max-block-size: 160px;
+  max-inline-size: 200px;
+  object-fit: cover;
+}
+</style>

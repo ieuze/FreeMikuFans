@@ -12,24 +12,22 @@
       :fullscreen="true"
     />
     <div
-      v-if="(isFamilyFriendly || !showFamilyFriendlyOnly)"
       class="videoArea"
     >
       <div class="videoAreaMargin">
         <ft-shaka-video-player
-          v-if="!isLoading && (!isUpcoming || playabilityStatus === 'OK') && !errorMessage"
+          v-if="!isLoading && !errorMessage"
           ref="player"
           :manifest-src="manifestSrc"
           :manifest-mime-type="manifestMimeType"
-          :sabr-data="sabrData"
           :legacy-formats="legacyFormats"
           :start-time="startTimeSeconds"
           :captions="captions"
-          :hls-audio-metadata="hlsAudioMetadata"
           :storyboard-src="videoStoryboardSrc"
           :format="activeFormat"
           :thumbnail="thumbnail"
           :video-id="videoId"
+          :cid="videoCid"
           :channel-id="channelId"
           :chapters="videoChapters"
           :current-chapter-index="videoCurrentChapterIndex"
@@ -40,12 +38,13 @@
           :autoplay-possible="autoplayPossible"
           :autoplay-enabled="autoplayEnabled"
           :watching-playlist="watchingPlaylist"
-          :vr-projection="vrProjection"
           :start-in-fullscreen="startNextVideoInFullscreen"
           :start-in-fullwindow="startNextVideoInFullwindow"
           :start-in-pip="startNextVideoInPip"
           :current-playback-rate="currentPlaybackRate"
-          :delay-load-until-unix="adEndTimeUnixMs"
+          :danmaku-items="danmakuItems"
+          :danmaku-total-segments="danmakuTotalSegments"
+          :danmaku-loaded-segments="danmakuLoadedSegments"
           class="videoPlayer"
           @error="handlePlayerError"
           @loaded="handleVideoLoaded"
@@ -56,53 +55,19 @@
           @playback-rate-updated="updatePlaybackRate"
           @skip-to-next="handleSkipToNext"
           @skip-to-prev="handleSkipToPrev"
-          @player-reload-requested="onSabrReloadRequested"
+          @request-danmaku-segment="handleRequestDanmakuSegment"
         />
         <div
-          v-if="!isLoading && (isUpcoming || errorMessage)"
+          v-if="!isLoading && errorMessage"
           class="videoPlayer"
         >
           <img
-            v-if="!isUpcoming || playabilityStatus !== 'OK'"
             :src="thumbnail"
             class="videoThumbnail"
             :class="{ 'videoThumbnailBorder': thumbnailOnly }"
             alt=""
           >
           <div
-            v-if="isUpcoming"
-            class="premiereDate"
-            :class="{trailer: isUpcoming && playabilityStatus === 'OK'}"
-          >
-            <font-awesome-icon
-              :icon="['fas', 'satellite-dish']"
-              class="premiereIcon"
-            />
-            <p
-              v-if="upcomingTimestamp !== null"
-              class="premiereText"
-            >
-              <span
-                class="premiereTextTimeLeft"
-              >
-                {{ $t("Video.Premieres") }} {{ upcomingTimeLeft }}
-              </span>
-              <br>
-              <span
-                class="premiereTextTimestamp"
-              >
-                {{ upcomingTimestamp }}
-              </span>
-            </p>
-            <p
-              v-else
-              class="premiereText"
-            >
-              {{ $t("Video.Starting soon, please refresh the page to check again") }}
-            </p>
-          </div>
-          <div
-            v-else-if="errorMessage"
             class="errorContainer"
           >
             <div
@@ -123,39 +88,34 @@
         </div>
       </div>
     </div>
-    <ft-age-restricted
-      v-if="(!isLoading && !isFamilyFriendly && showFamilyFriendlyOnly)"
-      class="ageRestricted"
-    />
     <div
-      v-if="!thumbnailOnly && (isFamilyFriendly || !showFamilyFriendlyOnly)"
+      v-if="!thumbnailOnly"
       class="infoArea"
     >
       <watch-video-info
         v-if="!isLoading"
         :id="videoId"
+        :page="currentPage"
         :title="videoTitle"
+        :description="videoDescription"
         :channel-id="channelId"
         :channel-name="channelName"
         :channel-thumbnail="channelThumbnail"
         :published="videoPublished"
-        :premiere-date="premiereDate"
         :subscription-count-text="channelSubscriptionCountText"
         :like-count="videoLikeCount"
-        :dislike-count="videoDislikeCount"
+        :coin-count="videoCoinCount"
+        :favorite-count="videoFavoriteCount"
+        :danmaku-count="videoDanmakuCount"
         :view-count="videoViewCount"
         :get-timestamp="getTimestamp"
-        :is-live-content="isLiveContent"
-        :is-live="isLive"
-        :is-upcoming="isUpcoming"
         :playlist-id="playlistId"
         :get-playlist-state="getPlaylistState"
         :length-seconds="videoLengthSeconds"
         :video-thumbnail="thumbnail"
         :in-user-playlist="!!selectedUserPlaylist"
-        :is-unlisted="isUnlisted"
-        :content-disclosures="contentDisclosures"
         :can-save-watched-progress="canSaveWatchProgress"
+        :has-legacy-formats="legacyFormats.length > 0"
         class="watchVideo"
         :class="{ theatreWatchVideo: useTheatreMode }"
         @change-format="handleFormatChange"
@@ -177,34 +137,27 @@
         :description="videoDescription"
         :description-html="videoDescriptionHtml"
         :license="license"
-        :content-disclosures="contentDisclosures"
+        :tags="videoTags"
         class="watchVideo"
         :class="{ theatreWatchVideo: useTheatreMode }"
         @timestamp-event="changeTimestamp"
       />
       <CommentSection
-        v-if="!isLoading && !isLive && !hideComments"
+        v-if="!isLoading && !hideComments"
         :id="videoId"
-        class="watchVideo"
-        :class="{ theatreWatchVideo: useTheatreMode }"
+        :aid="videoAid"
+        :channel-id="channelId"
         :channel-thumbnail="channelThumbnail"
         :channel-name="channelName"
         :video-player-ready="videoPlayerLoaded"
+        class="watchVideo"
+        :class="{ theatreWatchVideo: useTheatreMode }"
         @timestamp-event="changeTimestamp"
       />
     </div>
     <div
-      v-if="(isFamilyFriendly || !showFamilyFriendlyOnly)"
       class="sidebarArea"
     >
-      <watch-video-live-chat
-        v-if="!isLoading && !thumbnailOnly && !hideLiveChat && (isLive || isUpcoming)"
-        :live-chat="liveChat"
-        :video-id="videoId"
-        :channel-id="channelId"
-        class="watchVideoSideBar watchVideoPlaylist"
-        :class="{ theatrePlaylist: useTheatreMode }"
-      />
       <watch-video-playlist
         v-if="watchingPlaylist"
         v-show="!isLoading"
@@ -213,7 +166,9 @@
         :playlist-id="playlistId"
         :playlist-type="playlistType"
         :video-id="videoId"
+        :page="currentPage"
         :playlist-item-id="playlistItemId"
+        :virtual-playlist="virtualPlaylist"
         class="watchVideoSideBar watchVideoPlaylist"
         :class="{ theatrePlaylist: useTheatreMode }"
         @pause-player="pausePlayer"
@@ -224,8 +179,8 @@
         class="watchVideoSideBar watchVideoRecommendations"
         :class="{
           theatreRecommendations: useTheatreMode,
-          watchVideoRecommendationsLowerCard: watchingPlaylist || isLive,
-          watchVideoRecommendationsNoCard: !watchingPlaylist || !isLive
+          watchVideoRecommendationsLowerCard: watchingPlaylist,
+          watchVideoRecommendationsNoCard: !watchingPlaylist
         }"
         @pause-player="pausePlayer"
       />

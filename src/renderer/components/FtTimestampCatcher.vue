@@ -9,7 +9,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { vSaferHtml } from '../directives/vSaferHtml.js'
 
@@ -24,27 +24,47 @@ const props = defineProps({
   },
 })
 
+const route = useRoute()
 const router = useRouter()
-const videoId = router.currentRoute.value.params.id
 
 /** @type {import('vue').ComputedRef<string>} */
-const displayText = computed(() => props.inputHtml.replaceAll(/(?:(\d+):)?(\d+):(\d+)/g, (timestamp, hours, minutes, seconds) => {
-  let time = 60 * Number(minutes) + Number(seconds)
+const displayText = computed(() => {
+  const videoId = route.params.id
+  const page = route.query.p
 
-  if (hours) {
-    time += 3600 * Number(hours)
-  }
+  return props.inputHtml.replaceAll(
+    /(<a\b[^>]*>.*?<\/a>|<[^>]+>)|(?:(\d+):)?(\d+):(\d+)/gi,
+    (match, existingTag, hours, minutes, seconds) => {
+      if (existingTag) {
+        return existingTag
+      }
 
-  const url = router.resolve({
-    path: `/watch/${videoId}`,
-    query: {
-      timestamp: time
+      const numMinutes = Number(minutes)
+      const numSeconds = Number(seconds)
+      if (numSeconds >= 60 || (hours && numMinutes >= 60)) {
+        return match
+      }
+
+      let time = 60 * numMinutes + numSeconds
+      if (hours) {
+        time += 3600 * Number(hours)
+      }
+
+      const query = { timestamp: time }
+      if (page) {
+        query.p = page
+      }
+
+      const url = router.resolve({
+        path: `/watch/${videoId}`,
+        query
+      }).href
+
+      // Adding the URL lets the user open the video in a new window at this timestamp
+      return `<a tabindex="${props.linkTabIndex}" href="${url}" data-time="${time}">${match}</a>`
     }
-  }).href
-
-  // Adding the URL lets the user open the video in a new window at this timestamp
-  return `<a tabindex="${props.linkTabIndex}" href="${url}" data-time="${time}">${timestamp}</a>`
-}))
+  )
+})
 
 const emit = defineEmits(['timestamp-event'])
 

@@ -15,12 +15,20 @@
           :title="playlistTitle"
         >
           <RouterLink
+            v-if="hasPlaylistPageLink"
             class="playlistTitleLink"
             dir="auto"
             :to="playlistPageLinkTo"
           >
             {{ playlistTitle }}
           </RouterLink>
+          <span
+            v-else
+            class="playlistTitleLink"
+            dir="auto"
+          >
+            {{ playlistTitle }}
+          </span>
         </h3>
         <button
           class="playlistButton playlistCollapseButton"
@@ -77,7 +85,7 @@
           >
             <div
               class="playlistProgressBarFill"
-              :style="{ width: (currentVideoIndexOneBased / playlistVideoCount) * 100 + '%' }"
+              :style="{ width: playlistVideoCount > 0 ? (currentVideoIndexOneBased / playlistVideoCount) * 100 + '%' : '0%' }"
             />
             <div
               v-if="showProgressBarPreview"
@@ -155,12 +163,12 @@
       >
         <FtListVideoNumbered
           v-for="(item, index) in playlistItems"
-          :key="item.playlistItemId || item.videoId"
+          :key="item.playlistItemId || (item.page ? `${item.videoId}_p${item.page}` : item.videoId)"
           ref="playlistItem"
           class="playlistItem"
           :data="item"
-          :playlist-id="playlistId"
-          :playlist-type="playlistType"
+          :playlist-id="itemPlaylistId"
+          :playlist-type="itemPlaylistType"
           :playlist-index="reversePlaylist ? playlistItems.length - index - 1 : index"
           :playlist-item-id="item.playlistItemId"
           :playlist-reverse="reversePlaylist"
@@ -193,21 +201,18 @@ import FtCard from '../ft-card/ft-card.vue'
 import FtListVideoNumbered from '../FtListVideoNumbered/FtListVideoNumbered.vue'
 
 import store from '../../store/index'
+import thumbnailPlaceholder from '../../assets/img/thumbnail_placeholder.svg'
 
-import { copyToClipboard, showToast, extractNumberFromString } from '../../helpers/utils'
-import {
-  getLocalCachedFeedContinuation,
-  getLocalPlaylist,
-  parseLocalPlaylistVideos,
-  untilEndOfLocalPlayList,
-} from '../../helpers/api/local'
-import { invidiousGetPlaylistInfo, fetchAllInvidiousPlaylistVideos } from '../../helpers/api/invidious'
+import { copyToClipboard, showToast } from '../../helpers/utils'
+import { getBilibiliSeasonPlaylist, getBilibiliSeriesPlaylist } from '../../helpers/api/bilibili'
 import { getSortedPlaylistItems, SORT_BY_VALUES } from '../../helpers/playlists'
+
+const MAX_REMOTE_PLAYLIST_PAGES = 20
 
 const props = defineProps({
   playlistId: {
     type: String,
-    required: true,
+    default: '',
   },
   playlistType: {
     type: String,
@@ -217,6 +222,10 @@ const props = defineProps({
     type: String,
     required: true,
   },
+  page: {
+    type: Number,
+    default: 1,
+  },
   playlistItemId: {
     type: String,
     default: null,
@@ -224,6 +233,10 @@ const props = defineProps({
   watchViewLoading: {
     type: Boolean,
     required: true,
+  },
+  virtualPlaylist: {
+    type: Object,
+    default: null,
   },
 })
 
@@ -248,28 +261,50 @@ const previewPosition = ref(0)
 const previewVideoIndex = ref(1)
 const windowWidth = ref(window.innerWidth)
 let savedScrollTop = 0
-let lastScrolledVideoId = null
+let lastScrolledKey = null
 let prevVideoBeforeDeletion = null
 let getPlaylistInfoRun = false
 
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
+const isVirtualPlaylist = computed(() => Boolean(props.virtualPlaylist && Array.isArray(props.virtualPlaylist.items)))
 
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => store.getters.getBackendFallback)
+const effectivePlaylistType = computed(() => {
+  if (isVirtualPlaylist.value) {
+    return props.virtualPlaylist.type || props.playlistType || ''
+  }
+  return props.playlistType || ''
+})
 
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => store.getters.getCurrentInvidiousInstanceUrl)
+const effectivePlaylistId = computed(() => {
+  if (isVirtualPlaylist.value) {
+    return props.virtualPlaylist.id || props.playlistId || ''
+  }
+  return props.playlistId || ''
+})
 
-const isUserPlaylist = computed(() => props.playlistType === 'user')
+const isUserPlaylist = computed(() => effectivePlaylistType.value === 'user')
+const isBiliPages = computed(() => effectivePlaylistType.value === 'bili_pages')
+
+const itemPlaylistId = computed(() => {
+  if (isBiliPages.value) { return null }
+  return effectivePlaylistId.value || null
+})
+
+const itemPlaylistType = computed(() => {
+  if (isBiliPages.value) { return null }
+  return effectivePlaylistType.value || null
+})
+
+const hasPlaylistPageLink = computed(() => {
+  return !isBiliPages.value && Boolean(effectivePlaylistId.value)
+})
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const userPlaylistsReady = computed(() => store.getters.getPlaylistsReady)
 
 const selectedUserPlaylist = computed(() => {
-  if (props.playlistId == null || props.playlistId === '') { return null }
+  if (!isUserPlaylist.value || effectivePlaylistId.value === '') { return null }
 
-  return store.getters.getPlaylist(props.playlistId)
+  return store.getters.getPlaylist(effectivePlaylistId.value)
 })
 
 /** @type {import('vue').ComputedRef<number | undefined>} */
@@ -288,7 +323,7 @@ const currentVideo = computed(() => playlistItems.value[currentVideoIndexZeroBas
 
 const playlistVideoCount = computed(() => playlistItems.value.length)
 
-const playlistUnavailableVideoCount = computed(() => playlistTotalVideoCount.value - playlistVideoCount.value)
+const playlistUnavailableVideoCount = computed(() => Math.max(0, playlistTotalVideoCount.value - playlistVideoCount.value))
 
 const videoIndexInPlaylistItems = computed(() => {
   const items = shuffleEnabled.value ? randomizedPlaylistItems.value : playlistItems.value
@@ -302,9 +337,9 @@ const videoIsLastPlaylistItem = computed(() => {
 const videoIsNotPlaylistItem = computed(() => videoIndexInPlaylistItems.value === -1)
 
 const playlistPageLinkTo = computed(() => ({
-  path: `/playlist/${props.playlistId}`,
+  path: `/playlist/${effectivePlaylistId.value}`,
   query: {
-    playlistType: isUserPlaylist.value ? 'user' : '',
+    playlistType: isUserPlaylist.value ? 'user' : effectivePlaylistType.value,
   }
 }))
 
@@ -314,13 +349,10 @@ const userPlaylistSortOrder = computed(() => store.getters.getUserPlaylistSortOr
 const sortOrder = computed(() => isUserPlaylist.value ? userPlaylistSortOrder.value : SORT_BY_VALUES.Custom)
 
 const previewTransformXPercentage = computed(() => {
-  // Breakpoint for single-column-template
   if (windowWidth.value > 1050) {
-    // Align left when preview is on the right half to avoid going out of right side of the window
     return previewPosition.value <= 50 ? -50 : -100
   }
 
-  // Align left/right to avoid going out of either side of the window
   return previewPosition.value <= 50 ? 0 : -100
 })
 
@@ -328,7 +360,7 @@ const previewVideoTitle = computed(() => {
   const index = previewVideoIndex.value - 1
 
   if (index >= 0 && index < playlistItems.value.length) {
-    return playlistItems.value[index].title || 'Unknown Title'
+    return playlistItems.value[index].title || ''
   }
   return ''
 })
@@ -337,14 +369,8 @@ const previewVideoThumbnail = computed(() => {
   const index = previewVideoIndex.value - 1
 
   if (index >= 0 && index < playlistItems.value.length) {
-    const videoId = playlistItems.value[index].videoId
-
-    if (videoId) {
-      const baseUrl = backendPreference.value === 'invidious'
-        ? currentInvidiousInstanceUrl.value
-        : 'https://i.ytimg.com'
-      return `${baseUrl}/vi/${videoId}/default.jpg`
-    }
+    const video = playlistItems.value[index]
+    return video?.videoThumbnails?.[0]?.url || thumbnailPlaceholder
   }
 
   return null
@@ -355,33 +381,46 @@ watch(userPlaylistsReady, () => {
 })
 
 watch(selectedUserPlaylistVideoCount, () => {
-  // Re-fetch from local store when current user playlist updated
-  parseUserPlaylist(selectedUserPlaylist.value)
-  shufflePlaylistItems()
+  if (selectedUserPlaylist.value) {
+    parseUserPlaylist(selectedUserPlaylist.value)
+    shufflePlaylistItems()
+  }
 })
 
 watch(selectedUserPlaylistLastUpdatedAt, () => {
-  // Re-fetch from local store when current user playlist updated
-  parseUserPlaylist(selectedUserPlaylist.value)
+  if (selectedUserPlaylist.value) {
+    parseUserPlaylist(selectedUserPlaylist.value)
+  }
 })
 
-watch(() => props.videoId, (newId, oldId) => {
+watch(() => props.virtualPlaylist, (newVirtual) => {
+  if (newVirtual && Array.isArray(newVirtual.items)) {
+    loadVirtualPlaylist(newVirtual)
+    if (!isCollapsed.value) {
+      nextTick(scrollToCurrentVideo)
+    }
+  }
+})
+
+watch([() => props.videoId, () => props.page], ([newId, newPage], [oldId, oldPage]) => {
   if (!isCollapsed.value) {
     nextTick(scrollToCurrentVideo)
   }
 
-  // Check if next video is from the shuffled list or if the user clicked a different video
   if (shuffleEnabled.value) {
     const newVideoIndex = randomizedPlaylistItems.value.findIndex((item) => {
-      return item.videoId === newId
+      return isBiliPages.value
+        ? item.page === newPage
+        : item.videoId === newId
     })
 
     const oldVideoIndex = randomizedPlaylistItems.value.findIndex((item) => {
-      return item.videoId === oldId
+      return isBiliPages.value
+        ? item.page === oldPage
+        : item.videoId === oldId
     })
 
     if ((newVideoIndex - 1) !== oldVideoIndex) {
-      // User clicked a different video than expected. Re-shuffle the list
       shufflePlaylistItems()
     }
   }
@@ -392,40 +431,38 @@ watch(() => props.playlistItemId, () => {
 })
 
 watch(() => props.watchViewLoading, (newVal, oldVal) => {
-  // If watch view is loaded after this component loaded
   if (oldVal && !newVal) {
-    // Scroll after watch view loaded, otherwise doesn't work
-    // Mainly for Local API
-    // `nextTick` is required (tested via reloading)
     nextTick(scrollToCurrentVideo)
   }
 })
 
 watch(isLoading, (newVal, oldVal) => {
-  // This component is loaded/rendered before watch view loaded
   if (oldVal && !newVal) {
-    // Scroll after this component loaded, otherwise doesn't work
-    // Mainly for Invidious API
-    // `nextTick` is required (tested via reloading)
     nextTick(scrollToCurrentVideo)
   }
 })
 
-watch(() => props.playlistId, () => {
-  if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-    getPlaylistInformationInvidious()
-  } else {
-    getPlaylistInformationLocal()
+watch(() => props.playlistId, (newId, oldId) => {
+  if (newId === oldId) { return }
+  if (isVirtualPlaylist.value) { return }
+  if (selectedUserPlaylist.value != null) {
+    parseUserPlaylist(selectedUserPlaylist.value)
+  } else if (newId) {
+    getPlaylistInformationBilibili()
   }
 })
 
 onMounted(() => {
-  const cachedPlaylist = store.getters.getCachedPlaylist
-
-  if (cachedPlaylist?.id === props.playlistId) {
-    loadCachedPlaylistInformation(cachedPlaylist)
+  if (isVirtualPlaylist.value) {
+    loadVirtualPlaylist(props.virtualPlaylist)
   } else {
-    getPlaylistInfoWithDelay()
+    const cachedPlaylist = store.getters.getCachedPlaylist
+
+    if (cachedPlaylist?.id === props.playlistId) {
+      loadCachedPlaylistInformation(cachedPlaylist)
+    } else {
+      getPlaylistInfoWithDelay()
+    }
   }
 
   if ('mediaSession' in navigator) {
@@ -449,6 +486,11 @@ onBeforeUnmount(() => {
  * @param {any[]} videoList
  */
 function findIndexOfCurrentVideoInPlaylist(videoList) {
+  if (isBiliPages.value) {
+    const pageIdx = videoList.findIndex((item) => Number(item.page) === Number(props.page))
+    return pageIdx
+  }
+
   const playlistItemId = props.playlistItemId
   const videoId = props.videoId
   const prevVideoBeforeDeletionPlaylistItemId = prevVideoBeforeDeletion?.playlistItemId
@@ -467,33 +509,61 @@ function findIndexOfCurrentVideoInPlaylist(videoList) {
   })
 }
 
+/**
+ * @param {object} virtual
+ */
+function loadVirtualPlaylist(virtual) {
+  getPlaylistInfoRun = true
+  playlistTitle.value = virtual.title || (virtual.type === 'bili_pages' ? t('Video.Parts') : t('Video.Collection'))
+  channelName.value = virtual.channelName || ''
+  channelId.value = virtual.channelId || ''
+
+  const items = Array.isArray(virtual.items) ? virtual.items.slice() : []
+  playlistTotalVideoCount.value = items.length
+  playlistItems.value = reversePlaylist.value ? items.toReversed() : items
+
+  if (shuffleEnabled.value) {
+    shufflePlaylistItems()
+  }
+
+  isLoading.value = false
+}
+
 function getPlaylistInfoWithDelay() {
   if (getPlaylistInfoRun) { return }
 
+  if (isVirtualPlaylist.value) {
+    loadVirtualPlaylist(props.virtualPlaylist)
+    return
+  }
+
   isLoading.value = true
-  // `selectedUserPlaylist` result accuracy relies on data being ready
   if (isUserPlaylist.value && !userPlaylistsReady.value) { return }
 
   getPlaylistInfoRun = true
 
   if (selectedUserPlaylist.value != null) {
     parseUserPlaylist(selectedUserPlaylist.value)
-  } else if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-    getPlaylistInformationInvidious()
+  } else if (props.playlistId) {
+    getPlaylistInformationBilibili()
   } else {
-    getPlaylistInformationLocal()
+    isLoading.value = false
   }
+}
+
+function getCurrentScrollKey() {
+  return isBiliPages.value ? `${props.videoId}_p${props.page}` : props.videoId
 }
 
 function saveScrollState() {
   if (playlistItemsWrapper.value) {
     savedScrollTop = playlistItemsWrapper.value.scrollTop
-    lastScrolledVideoId = props.videoId
+    lastScrolledKey = getCurrentScrollKey()
   }
 }
 
 function restoreScrollState() {
-  if (lastScrolledVideoId !== props.videoId) {
+  if (lastScrolledKey !== getCurrentScrollKey()) {
     scrollToCurrentVideo()
   } else if (playlistItemsWrapper.value) {
     playlistItemsWrapper.value.scrollTop = savedScrollTop
@@ -538,8 +608,6 @@ function toggleReversePlaylist() {
   showToast(t('The playlist has been reversed'))
 
   reversePlaylist.value = !reversePlaylist.value
-  // Create a new array to avoid changing array in data store state
-  // it could be user playlist or cache playlist
   playlistItems.value = playlistItems.value.toReversed()
 
   nextTick(() => {
@@ -547,22 +615,46 @@ function toggleReversePlaylist() {
   })
 }
 
+/**
+ * @param {object} targetPlaylistItem
+ */
+function buildNavigationTarget(targetPlaylistItem) {
+  const query = {}
+
+  if (isBiliPages.value) {
+    query.p = String(targetPlaylistItem.page || 1)
+  } else {
+    if (effectivePlaylistId.value) {
+      query.playlistId = effectivePlaylistId.value
+    }
+    if (effectivePlaylistType.value) {
+      query.playlistType = effectivePlaylistType.value
+    }
+    if (targetPlaylistItem.playlistItemId) {
+      query.playlistItemId = targetPlaylistItem.playlistItemId
+    }
+    if (targetPlaylistItem.page && targetPlaylistItem.page > 1) {
+      query.p = String(targetPlaylistItem.page)
+    }
+  }
+
+  return {
+    path: `/watch/${targetPlaylistItem.videoId}`,
+    query
+  }
+}
+
 function playNextVideo() {
+  if (playlistItems.value.length === 0) { return }
+
   const videoIndex = videoIndexInPlaylistItems.value
   const targetVideoIndex = (videoIsNotPlaylistItem.value || videoIsLastPlaylistItem.value) ? 0 : videoIndex + 1
 
   const targetList = shuffleEnabled.value ? randomizedPlaylistItems.value : playlistItems.value
-
   const targetPlaylistItem = targetList[targetVideoIndex]
+  if (!targetPlaylistItem) { return }
 
-  const routerPushPayload = {
-    path: `/watch/${targetPlaylistItem.videoId}`,
-    query: {
-      playlistId: props.playlistId,
-      playlistType: props.playlistType,
-      playlistItemId: targetPlaylistItem.playlistItemId
-    }
-  }
+  const routerPushPayload = buildNavigationTarget(targetPlaylistItem)
 
   if (shuffleEnabled.value) {
     let doShufflePlaylistItems = false
@@ -571,7 +663,6 @@ function playNextVideo() {
       showToast(t('The playlist has ended. Enable loop to continue playing'))
       return
     }
-    // loopEnabled = true
     if (videoIsLastPlaylistItem.value || videoIsNotPlaylistItem.value) {
       doShufflePlaylistItems = true
     }
@@ -597,43 +688,42 @@ function playNextVideo() {
 }
 
 function playPreviousVideo() {
+  if (playlistItems.value.length === 0) { return }
+
   showToast(t('Playing Previous Video'))
 
   let videoIndex = videoIndexInPlaylistItems.value
 
-  /*
-  * When the current video being watched in the playlist is deleted,
-  * the previous video is shown as the "current" one.
-  * So if we want to play the previous video, in this case,
-  * we actually want to actually play the "current" video.
-  * The only exception is when shuffle is enabled, as we don't actually
-  * want to play the last sequential video with shuffle.
-  */
   if (prevVideoBeforeDeletion && !shuffleEnabled.value) {
     videoIndex++
   }
 
-  // Wrap around to the end of the playlist only if there are no remaining earlier videos
   const targetVideoIndex = (videoIndex === 0 || videoIsNotPlaylistItem.value) ? playlistItems.value.length - 1 : videoIndex - 1
 
   const targetList = shuffleEnabled.value ? randomizedPlaylistItems.value : playlistItems.value
-
   const targetPlaylistItem = targetList[targetVideoIndex]
+  if (!targetPlaylistItem) { return }
 
-  router.push(
-    {
-      path: `/watch/${targetPlaylistItem.videoId}`,
-      query: {
-        playlistId: props.playlistId,
-        playlistType: props.playlistType,
-        playlistItemId: targetPlaylistItem.playlistItemId
-      }
-    }
-  )
+  router.push(buildNavigationTarget(targetPlaylistItem))
 }
 
 /**
- * @param {{ id: string, title: string, channelName: string, channelId: string, items: any[], continuationData: string | null }} cachedPlaylist
+ * @param {string} id
+ * @returns {{ kind: 'season' | 'series', mid: string, sid: string } | null}
+ */
+function parseBilibiliPlaylistId(id) {
+  if (!id || typeof id !== 'string') { return null }
+  const match = /^(season|series):(\d+):(\d+)$/.exec(id)
+  if (!match) { return null }
+  return {
+    kind: match[1],
+    mid: match[2],
+    sid: match[3]
+  }
+}
+
+/**
+ * @param {{ id: string, title: string, channelName: string, channelId: string, items: any[], totalVideoCount?: number }} cachedPlaylist
  */
 async function loadCachedPlaylistInformation(cachedPlaylist) {
   isLoading.value = true
@@ -641,105 +731,64 @@ async function loadCachedPlaylistInformation(cachedPlaylist) {
   store.commit('setCachedPlaylist', null)
 
   playlistTitle.value = cachedPlaylist.title
-  playlistTotalVideoCount.value = cachedPlaylist.totalVideoCount
-  channelName.value = cachedPlaylist.channelName
-  channelId.value = cachedPlaylist.channelId
-
-  const videos = cachedPlaylist.items
-  if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-    const nextIndex = cachedPlaylist.nextIndex
-    if (nextIndex !== -1) {
-      const remainingVideos = await fetchAllInvidiousPlaylistVideos(cachedPlaylist.id, nextIndex)
-      videos.push(...remainingVideos)
-    }
-  } else if (cachedPlaylist.continuationData !== null) {
-    const continuationData = await getLocalCachedFeedContinuation('playlist', cachedPlaylist.continuationData)
-    videos.push(...parseLocalPlaylistVideos(continuationData.items))
-
-    await untilEndOfLocalPlayList(continuationData, (p) => {
-      videos.push(...parseLocalPlaylistVideos(p.items))
-    }, { runCallbackOnceFirst: false })
-  }
-  playlistItems.value = videos
+  playlistTotalVideoCount.value = cachedPlaylist.totalVideoCount ?? cachedPlaylist.items.length
+  channelName.value = cachedPlaylist.channelName || ''
+  channelId.value = cachedPlaylist.channelId || ''
+  playlistItems.value = cachedPlaylist.items || []
 
   isLoading.value = false
 }
 
-async function getPlaylistInformationLocal() {
+async function getPlaylistInformationBilibili() {
   isLoading.value = true
 
   try {
-    const playlist = await getLocalPlaylist(props.playlistId)
-
-    let channelName_
-
-    if (playlist.info.author) {
-      channelName_ = playlist.info.author.name
-    } else {
-      const subtitle = playlist.info.subtitle.toString()
-
-      const index = subtitle.lastIndexOf('•')
-      channelName_ = subtitle.substring(0, index).trim()
+    const parsed = parseBilibiliPlaylistId(props.playlistId)
+    if (!parsed) {
+      playlistItems.value = []
+      isLoading.value = false
+      return
     }
 
-    playlistTitle.value = playlist.info.title
-    playlistTotalVideoCount.value = extractNumberFromString(playlist.info.total_items)
-    channelName.value = channelName_
-    channelId.value = playlist.info.author?.id
+    const fetcher = parsed.kind === 'season'
+      ? getBilibiliSeasonPlaylist
+      : getBilibiliSeriesPlaylist
 
     const videos = []
-    await untilEndOfLocalPlayList(playlist, (p) => {
-      videos.push(...parseLocalPlaylistVideos(p.items))
-    })
+    let page = 1
+    let hasMore = true
+
+    while (hasMore && page <= MAX_REMOTE_PLAYLIST_PAGES) {
+      const result = await fetcher(parsed.mid, parsed.sid, page)
+
+      if (page === 1) {
+        playlistTitle.value = result.title || t('Video.Collection')
+        playlistTotalVideoCount.value = result.videoCount || 0
+        channelName.value = result.author || ''
+        channelId.value = result.authorId || parsed.mid
+      }
+
+      if (Array.isArray(result.videos) && result.videos.length > 0) {
+        videos.push(...result.videos)
+      }
+
+      hasMore = Boolean(result.hasMore && result.videos?.length > 0)
+      page++
+    }
+
+    if (playlistTotalVideoCount.value < videos.length) {
+      playlistTotalVideoCount.value = videos.length
+    }
 
     playlistItems.value = videos
-
-    isLoading.value = false
   } catch (err) {
     console.error(err)
-    const errorMessage = t('Local API Error (Click to copy)')
+    const errorMessage = t('Video.Bilibili Error')
     showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
+      copyToClipboard(String(err))
     })
-    if (backendPreference.value === 'local' && backendFallback.value) {
-      showToast(t('Falling back to Invidious API'))
-      getPlaylistInformationInvidious()
-    } else {
-      isLoading.value = false
-    }
-  }
-}
-
-async function getPlaylistInformationInvidious() {
-  isLoading.value = true
-
-  try {
-    const { playlist: result, nextIndex } = await invidiousGetPlaylistInfo(props.playlistId)
-
-    playlistTitle.value = result.title
-    playlistTotalVideoCount.value = result.videoCount
-    channelName.value = result.author
-    channelId.value = result.authorId
-
-    const videos = result.videos
-    const remainingVideos = await fetchAllInvidiousPlaylistVideos(result.playlistId, nextIndex)
-    videos.push(...remainingVideos)
-
-    playlistItems.value = videos
-
+  } finally {
     isLoading.value = false
-  } catch (err) {
-    console.error(err)
-    const errorMessage = t('Invidious API Error (Click to copy)')
-    showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
-    })
-    if (process.env.SUPPORTS_LOCAL_API && backendPreference.value === 'invidious' && backendFallback.value) {
-      showToast(t('Falling back to Local API'))
-      getPlaylistInformationLocal()
-    } else {
-      isLoading.value = false
-    }
   }
 }
 
@@ -750,27 +799,23 @@ function parseUserPlaylist(playlist) {
 
   const isCurrentVideoInParsedPlaylist = findIndexOfCurrentVideoInPlaylist(playlist.videos) !== -1
   if (!isCurrentVideoInParsedPlaylist) {
-    // grab 2nd video if the 1st one is current & deleted
-    // or the prior video in the list before the current video's deletion
     const targetVideoIndex = currentVideoIndexZeroBased.value - 1
     prevVideoBeforeDeletion = targetVideoIndex >= 0 ? playlistItems.value[targetVideoIndex] : null
   }
 
   playlistItems.value = getSortedPlaylistItems(playlist.videos, sortOrder.value, locale.value, reversePlaylist.value)
+  playlistTotalVideoCount.value = playlistItems.value.length
 
   isLoading.value = false
 }
 
 function shufflePlaylistItems() {
-  // Prevents the array from affecting the original object
   const items = playlistItems.value.slice()
 
   let cachedCurrentVideos
 
   if (currentVideo.value != null) {
     cachedCurrentVideos = items.splice(currentVideoIndexZeroBased.value, 1)
-    // There is no else case
-    // If current video is absent in (removed from) the playlist, nothing should be changed
   }
 
   for (let i = items.length - 1; i > 0; i--) {
@@ -796,18 +841,17 @@ const playlistItemsWrapper = useTemplateRef('playlistItemsWrapper')
 function scrollToVideo(index) {
   const container = playlistItemsWrapper.value
 
-  if (container != null) {
+  if (container != null && index >= 0) {
     const currentVideoItemEl = container.children[index]
 
     if (currentVideoItemEl != null) {
-      // Watch view can be ready sooner than this component
       container.scrollTop = currentVideoItemEl.offsetTop - container.offsetTop
     }
   }
 }
 
 function scrollToCurrentVideo() {
-  if (isCollapsed.value) return
+  if (isCollapsed.value) { return }
   scrollToVideo(currentVideoIndexZeroBased.value)
 }
 
@@ -821,7 +865,7 @@ const playlistProgressBar = useTemplateRef('playlistProgressBar')
  * @param {MouseEvent} event
  */
 function updateProgressBarPreview(event) {
-  if (!showProgressBarPreview.value) return
+  if (!showProgressBarPreview.value || playlistVideoCount.value === 0) { return }
 
   const rect = playlistProgressBar.value.getBoundingClientRect()
   const mouseX = event.clientX - rect.left
@@ -836,6 +880,8 @@ function updateProgressBarPreview(event) {
  * @param {PointerEvent} event
  */
 function handleProgressBarClick(event) {
+  if (playlistVideoCount.value === 0) { return }
+
   const rect = event.currentTarget.getBoundingClientRect()
   const clickX = event.clientX - rect.left
   const progressBarWidth = rect.width
@@ -853,7 +899,7 @@ function calculateWindowWidth() {
   windowWidth.value = window.innerWidth
 }
 
-const videoIsLastInInPlaylistItems = computed(() => {
+const videoIsLastInPlaylistItems = computed(() => {
   if (shuffleEnabled.value) {
     return videoIndexInPlaylistItems.value === randomizedPlaylistItems.value.length - 1
   } else {
@@ -862,8 +908,7 @@ const videoIsLastInInPlaylistItems = computed(() => {
 })
 
 const shouldStopDueToPlaylistEnd = computed(() => {
-  // Loop enabled = should not stop
-  return videoIsLastInInPlaylistItems.value && !loopEnabled.value
+  return videoIsLastInPlaylistItems.value && !loopEnabled.value
 })
 
 defineExpose({

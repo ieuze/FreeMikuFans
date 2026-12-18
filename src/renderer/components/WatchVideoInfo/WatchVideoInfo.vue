@@ -7,34 +7,19 @@
       >
         {{ title }}
       </h1>
-      <div
-        v-if="isUnlisted || showAiBadge"
-        class="videoBadges"
-      >
-        <div
-          v-if="isUnlisted"
-          class="unlistedBadge"
-        >
-          {{ t('Video.Unlisted') }}
-        </div>
-        <div
-          v-if="showAiBadge"
-          class="aiBadge"
-          :title="t('Video.AI: Content was made with AI')"
-          :aria-label="t('Video.AI: Content was made with AI')"
-        >
-          <FontAwesomeIcon :icon="['fas', 'circle-info']" />
-          <span>{{ t('Video.AI') }}</span>
-        </div>
-      </div>
     </div>
     <div class="videoMetrics">
       <div class="datePublishedAndViewCount">
         {{ publishedString }} {{ dateString }}
         <template
-          v-if="!hideVideoViews"
+          v-if="!hideVideoViews && parsedViewCount"
         >
           <span class="seperator">• </span><span class="videoViews">{{ parsedViewCount }}</span>
+        </template>
+        <template
+          v-if="!hideVideoViews && parsedDanmakuCount"
+        >
+          <span class="seperator">• </span><span class="biliStatItem">{{ parsedDanmakuCount }}</span>
         </template>
       </div>
       <div
@@ -42,9 +27,28 @@
         class="likeBarContainer"
       >
         <div
-          class="likeSection"
+          class="biliStatsRow"
         >
-          <span class="likeCount"><FontAwesomeIcon :icon="['fas', 'thumbs-up']" /> {{ parsedLikeCount }}</span>
+          <span
+            v-if="parsedLikeCount !== null"
+            class="likeCount"
+          >
+            <FontAwesomeIcon :icon="['fas', 'thumbs-up']" />
+            {{ parsedLikeCount }}
+          </span>
+          <span
+            v-if="parsedCoinCount"
+            class="biliStatItem"
+          >
+            {{ parsedCoinCount }}
+          </span>
+          <span
+            v-if="parsedFavoriteCount"
+            class="biliStatItem"
+          >
+            <FontAwesomeIcon :icon="['fas', 'bookmark']" />
+            {{ parsedFavoriteCount }}
+          </span>
         </div>
       </div>
     </div>
@@ -93,7 +97,7 @@
       <div class="videoOptions">
         <span class="videoOptionsMobileRow">
           <FtIconButton
-            v-if="showPlaylists && !isUpcoming"
+            v-if="showPlaylists"
             :title="t('User Playlists.Add to Playlist')"
             :icon="['fas', 'plus']"
             theme="base"
@@ -126,7 +130,6 @@
             @click="handleExternalPlayer"
           />
           <FtIconButton
-            v-if="!isUpcoming"
             :title="t('Change Format.Change Media Formats')"
             theme="secondary"
             :icon="['fas', 'file-video']"
@@ -142,6 +145,7 @@
           <FtShareButton
             v-if="!hideSharingActions"
             :id="id"
+            :page="page"
             :get-timestamp="getTimestamp"
             :playlist-id="playlistId"
           />
@@ -153,7 +157,7 @@
 
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import FtCard from '../ft-card/ft-card.vue'
@@ -170,9 +174,17 @@ const props = defineProps({
     type: String,
     required: true
   },
+  page: {
+    type: Number,
+    default: 1
+  },
   title: {
     type: String,
     required: true
+  },
+  description: {
+    type: String,
+    default: ''
   },
   channelId: {
     type: String,
@@ -190,40 +202,32 @@ const props = defineProps({
     type: Number,
     required: true
   },
-  premiereDate: {
-    type: Date,
-    default: undefined
-  },
   viewCount: {
+    type: Number,
+    default: null
+  },
+  danmakuCount: {
     type: Number,
     default: null
   },
   subscriptionCountText: {
     type: String,
-    required: true
+    default: ''
   },
   likeCount: {
     type: Number,
-    default: 0
+    default: null
   },
-  dislikeCount: {
+  coinCount: {
     type: Number,
-    default: 0
+    default: null
+  },
+  favoriteCount: {
+    type: Number,
+    default: null
   },
   getTimestamp: {
     type: Function,
-    required: true
-  },
-  isLive: {
-    type: Boolean,
-    required: false
-  },
-  isLiveContent: {
-    type: Boolean,
-    required: true
-  },
-  isUpcoming: {
-    type: Boolean,
     required: true
   },
   playlistId: {
@@ -247,17 +251,13 @@ const props = defineProps({
     type: Boolean,
     required: true
   },
-  isUnlisted: {
-    type: Boolean,
-    required: false
-  },
-  contentDisclosures: {
-    type: Array,
-    default: null
-  },
   canSaveWatchedProgress: {
     type: Boolean,
     required: true
+  },
+  hasLegacyFormats: {
+    type: Boolean,
+    default: false
   },
 })
 
@@ -272,12 +272,6 @@ const USING_ELECTRON = process.env.IS_ELECTRON
 
 const { locale, t } = useI18n()
 
-const showAiBadge = computed(() => {
-  const LABEL_REGEX = /\b(ai|artificial intelligence|altered|synthetic)\b/i
-
-  return props.contentDisclosures?.some(item => LABEL_REGEX.test(item.label)) || false
-})
-
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideSharingActions = computed(() => store.getters.getHideSharingActions)
 
@@ -291,11 +285,27 @@ const hideUploader = computed(() => store.getters.getHideUploader)
 const hideVideoLikesAndDislikes = computed(() => store.getters.getHideVideoLikesAndDislikes)
 
 const parsedLikeCount = computed(() => {
-  if (hideVideoLikesAndDislikes.value || props.likeCount === null) {
+  if (hideVideoLikesAndDislikes.value || props.likeCount == null) {
     return null
   }
 
   return formatNumber(props.likeCount)
+})
+
+const parsedCoinCount = computed(() => {
+  if (hideVideoLikesAndDislikes.value || props.coinCount == null) {
+    return null
+  }
+
+  return t('Video.Counts.Coins', { count: formatNumber(props.coinCount) })
+})
+
+const parsedFavoriteCount = computed(() => {
+  if (hideVideoLikesAndDislikes.value || props.favoriteCount == null) {
+    return null
+  }
+
+  return t('Video.Counts.Favorites', { count: formatNumber(props.favoriteCount) })
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */
@@ -309,7 +319,16 @@ const parsedViewCount = computed(() => {
   return t('Global.Counts.View Count', { count: formatNumber(props.viewCount) }, props.viewCount)
 })
 
+const parsedDanmakuCount = computed(() => {
+  if (hideVideoViews.value || props.danmakuCount == null) {
+    return null
+  }
+
+  return t('Video.Counts.Danmaku', { count: formatNumber(props.danmakuCount) })
+})
+
 const dateString = computed(() => {
+  if (!props.published) { return '' }
   const locales = getLocalesWithFallback(locale.value)
   const formatter = new Intl.DateTimeFormat(locales, { dateStyle: 'medium' })
   const localeDateString = formatter.format(props.published)
@@ -317,30 +336,29 @@ const dateString = computed(() => {
   return localeDateString.replaceAll(' ', '\u00A0')
 })
 
-const publishedString = computed(() => {
-  if (props.isLive) {
-    return t('Video.Started streaming on')
-  } else if (props.isLiveContent && !props.isLive) {
-    return t('Video.Streamed on')
-  } else {
-    return t('Video.Published on')
-  }
-})
+const publishedString = computed(() => t('Video.Published on'))
 
-const formatTypeOptions = computed(() => [
-  {
-    label: t('Change Format.Use Dash Formats'),
-    value: 'dash'
-  },
-  {
-    label: t('Change Format.Use Legacy Formats'),
-    value: 'legacy'
-  },
-  {
-    label: t('Change Format.Use Audio Formats'),
-    value: 'audio'
+const formatTypeOptions = computed(() => {
+  const options = [
+    {
+      label: t('Change Format.Use Dash Formats'),
+      value: 'dash'
+    },
+    {
+      label: t('Change Format.Use Audio Formats'),
+      value: 'audio'
+    }
+  ]
+
+  if (props.hasLegacyFormats) {
+    options.splice(1, 0, {
+      label: t('Change Format.Use Legacy Formats'),
+      value: 'legacy'
+    })
   }
-])
+
+  return options
+})
 
 /**
  * @param {'dash' | 'legacy' | 'audio'} value
@@ -372,6 +390,10 @@ const externalPlayer = computed(() => store.getters.getExternalPlayer)
 /** @type {import('vue').ComputedRef<number>} */
 const defaultPlayback = computed(() => store.getters.getDefaultPlayback)
 
+function buildVideoThumbnails() {
+  return props.videoThumbnail ? [{ url: props.videoThumbnail, quality: 'high' }] : []
+}
+
 function handleExternalPlayer() {
   emit('pause-player')
 
@@ -381,6 +403,7 @@ function handleExternalPlayer() {
   if (props.inUserPlaylist) {
     payload = {
       videoId: props.id,
+      page: props.page,
       startTime: props.getTimestamp(),
       playbackRate: defaultPlayback.value,
     }
@@ -389,6 +412,7 @@ function handleExternalPlayer() {
 
     payload = {
       videoId: props.id,
+      page: props.page,
       playlistId: props.playlistId,
       startTime: props.getTimestamp(),
       playbackRate: defaultPlayback.value,
@@ -414,6 +438,7 @@ function handleExternalPlayer() {
       description: props.description,
       viewCount: props.viewCount,
       lengthSeconds: props.lengthSeconds,
+      videoThumbnails: buildVideoThumbnails(),
       watchProgress: 0,
       timeWatched: Date.now(),
       isLive: false,
@@ -428,19 +453,20 @@ function handleExternalPlayer() {
   }
 }
 
-onMounted(() => {
+function updateMediaSessionMetadata() {
   if (process.env.IS_ELECTRON || 'mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: props.title,
       artist: props.channelName,
-      artwork: [{
-        src: props.videoThumbnail,
-        sizes: '128x128',
-        type: 'img/png'
-      }]
+      artwork: props.videoThumbnail
+        ? [{ src: props.videoThumbnail }]
+        : []
     })
   }
-})
+}
+
+onMounted(updateMediaSessionMetadata)
+watch([() => props.title, () => props.channelName, () => props.videoThumbnail], updateMediaSessionMetadata)
 
 const showPlaylists = computed(() => !store.getters.getHidePlaylists)
 
@@ -454,7 +480,8 @@ function togglePlaylistPrompt() {
     viewCount: props.viewCount,
     lengthSeconds: props.lengthSeconds,
     published: props.published,
-    premiereDate: props.premiereDate
+    videoThumbnails: buildVideoThumbnails(),
+    type: 'video',
   }
 
   store.dispatch('showAddToPlaylistPromptForManyVideos', { videos: [videoData] })
@@ -467,10 +494,6 @@ const isQuickBookmarkEnabled = computed(() => quickBookmarkPlaylist.value != nul
 const isInQuickBookmarkPlaylist = computed(() => {
   if (!isQuickBookmarkEnabled.value) { return false }
 
-  // Accessing a reactive property has a negligible amount of overhead,
-  // however as we know that some users have playlists that have more than 10k items in them
-  // it adds up quickly. So create a temporary variable outside of the array, so we only have to do it once.
-  // Also the search is retriggered every time any playlist is modified.
   const id = props.id
 
   return quickBookmarkPlaylist.value.videos.some((video) => {
@@ -493,7 +516,6 @@ const quickBookmarkIconTheme = computed(() => isInQuickBookmarkPlaylist.value ? 
 
 function toggleQuickBookmarked() {
   if (!isQuickBookmarkEnabled.value) {
-    // This should be prevented by UI
     return
   }
 
@@ -512,7 +534,8 @@ function addToQuickBookmarkPlaylist() {
     authorId: props.channelId,
     lengthSeconds: props.lengthSeconds,
     published: props.published,
-    premiereDate: props.premiereDate
+    videoThumbnails: buildVideoThumbnails(),
+    type: 'video',
   }
 
   store.dispatch('addVideo', {
@@ -520,18 +543,15 @@ function addToQuickBookmarkPlaylist() {
     videoData,
   })
 
-  // TODO: Maybe show playlist name
   showToast(t('Video.Video has been saved'))
 }
 
 function removeFromQuickBookmarkPlaylist() {
   store.dispatch('removeVideo', {
     _id: quickBookmarkPlaylist.value._id,
-    // Remove all playlist items with same videoId
     videoId: props.id,
   })
 
-  // TODO: Maybe show playlist name
   showToast(t('Video.Video has been removed from your saved list'))
 }
 
@@ -539,3 +559,20 @@ const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
 </script>
 
 <style scoped src="./WatchVideoInfo.css" />
+<style scoped>
+.biliStatsRow {
+  align-items: center;
+  color: var(--tertiary-text-color);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: flex-end;
+}
+
+.biliStatItem {
+  align-items: center;
+  display: inline-flex;
+  gap: 4px;
+  white-space: nowrap;
+}
+</style>
