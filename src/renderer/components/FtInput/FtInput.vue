@@ -129,6 +129,7 @@ import FtTooltip from '../FtTooltip/FtTooltip.vue'
 import store from '../../store/index'
 
 import { isKeyboardEventKeyPrintableChar, isNullOrEmpty } from '../../helpers/strings'
+import { parseBilibiliUrl } from '../../helpers/api/bilibili'
 
 const { t } = useI18n()
 
@@ -325,35 +326,31 @@ async function handleActionIconChange() {
 
   // Update action button icon according to input
   try {
-    const result = await store.dispatch('getYoutubeUrlInfo', inputData.value)
+    const parsed = parseBilibiliUrl(inputData.value)
+    const result = parsed?.type === 'b23'
+      ? { urlType: 'b23' }
+      : await store.dispatch('getBilibiliUrlInfo', inputData.value)
 
-    let isYoutubeLink = false
+    let isBilibiliLink = false
 
     switch (result.urlType) {
       case 'video':
       case 'playlist':
-      case 'show':
       case 'search':
       case 'channel':
-      case 'hashtag':
-      case 'post':
-      case 'trending':
-      case 'subscriptions':
-      case 'history':
-      case 'userplaylists':
-      case 'clip':
-        isYoutubeLink = true
+      case 'b23':
+        isBilibiliLink = true
         break
 
       case 'invalid_url':
       default: {
-        // isYoutubeLink is already `false`
+        // isBilibiliLink is already `false`
       }
     }
 
     if (props.forceActionButtonIconName === null) {
-      if (isYoutubeLink) {
-        // Go to URL (i.e. Video/Playlist/Channel
+      if (isBilibiliLink) {
+        // Go to URL (i.e. Video/Playlist/Channel)
         actionButtonIconName.value = ['fas', 'arrow-right']
       } else {
         // Search with text

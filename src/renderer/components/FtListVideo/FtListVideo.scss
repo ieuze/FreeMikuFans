@@ -70,38 +70,6 @@
   margin-inline-start: 0;
 }
 
-.deArrowToggleButton {
-  border-radius: 50%;
-  cursor: pointer;
-  padding: 10px;
-  font-size: 16px;
-  line-height: 1em;
-  transition: background 0.15s ease-out;
-  background-color: transparent;
-  color: var(--primary-color);
-  border-color: transparent;
-
-  &:not(.disabled) {
-    &:hover,
-    &:focus-visible {
-      background-color: var(--side-nav-hover-color);
-    }
-
-    &:active {
-      background-color: var(--side-nav-active-color);
-    }
-
-    &.alwaysVisible {
-      opacity: 1;
-      filter: grayscale(1);
-    }
-  }
-}
-
-.deArrowToggleIcon {
-  inline-size: 1em;
-}
-
 .musicIcon {
   inline-size: 12px;
   block-size: 12px;
