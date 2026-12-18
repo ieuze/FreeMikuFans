@@ -29,7 +29,9 @@
         <div class="background" />
         <div class="inner">
           <div>{{ videoCount }}</div>
-          <div><FontAwesomeIcon :icon="['fas','list']" /></div>
+          <div>
+            <FontAwesomeIcon :icon="['fas', playlistTypeIcon]" />
+          </div>
         </div>
       </div>
     </div>
@@ -47,7 +49,7 @@
       </RouterLink>
       <div class="infoLine">
         <RouterLink
-          v-if="channelId"
+          v-if="channelId && enableChannelLinks"
           class="channelName"
           dir="auto"
           :to="`/channel/${channelId}`"
@@ -92,7 +94,7 @@
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { computed } from 'vue'
-import { useI18n } from '../../composables/use-i18n-polyfill'
+import { useI18n } from 'vue-i18n'
 
 import FtIconButton from '../FtIconButton/FtIconButton.vue'
 
@@ -126,6 +128,8 @@ let thumbnail = thumbnailPlaceholder
 let channelId = null
 let channelName = ''
 let videoCount = 0
+/** @type {'fa-list' | 'fa-music' | 'fa-podcast' | 'fa-graduation-cap' | 'fa-tv'} */
+let playlistTypeIcon = 'fa-list'
 
 /** @type {import('vue').ComputedRef<'grid' | 'list'>} */
 const listType = computed(() => store.getters.getListType)
@@ -189,6 +193,16 @@ function parseInvidiousData() {
   playlistId = props.data.playlistId
   videoCount = props.data.videoCount
 
+  if (props.data.isPodcast === true) {
+    playlistTypeIcon = 'fa-podcast'
+  } else if (props.data.isAlbum === true) {
+    playlistTypeIcon = 'fa-music'
+  } else if (props.data.isCourse === true) {
+    playlistTypeIcon = 'fa-graduation-cap'
+  } else if (props.data.isShow === true) {
+    playlistTypeIcon = 'fa-tv'
+  }
+
   if (props.data.proxyThumbnail === false) {
     thumbnail = props.data.playlistThumbnail
   }
@@ -203,6 +217,15 @@ function parseLocalData() {
   channelId = props.data.channelId
   playlistId = props.data.playlistId
   videoCount = props.data.videoCount
+  if (props.data.isPodcast === true) {
+    playlistTypeIcon = 'fa-podcast'
+  } else if (props.data.isAlbum === true) {
+    playlistTypeIcon = 'fa-music'
+  } else if (props.data.isCourse === true) {
+    playlistTypeIcon = 'fa-graduation-cap'
+  } else if (props.data.isShow === true) {
+    playlistTypeIcon = 'fa-tv'
+  }
 }
 
 function parseUserData() {
@@ -267,6 +290,8 @@ const externalPlayer = computed(() => store.getters.getExternalPlayer)
 
 /** @type {import('vue').ComputedRef<number>} */
 const defaultPlayback = computed(() => store.getters.getDefaultPlayback)
+
+const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
 
 function handleExternalPlayer() {
   if (process.env.IS_ELECTRON) {

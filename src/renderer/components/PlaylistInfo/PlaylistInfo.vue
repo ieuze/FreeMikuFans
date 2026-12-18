@@ -67,7 +67,9 @@
         >
           {{ title }}
         </h2>
-        <p>
+        <p
+          v-if="!isUnviewable"
+        >
           {{ t('Global.Counts.Video Count', { count: parsedVideoCount }, videoCount) }}
           <template v-if="!hideViews && !isUserPlaylist">
             - {{ t('Global.Counts.View Count', { count: parsedViewCount }, viewCount) }}
@@ -108,12 +110,14 @@
     <div
       class="channelShareWrapper"
     >
-      <router-link
+      <component
+        :is="enableChannelLinks ? 'router-link' : 'div'"
         v-if="!isUserPlaylist && channelId"
         class="playlistChannel"
         :to="`/channel/${channelId}`"
       >
         <img
+          v-if="channelThumbnail"
           class="channelThumbnail"
           :src="channelThumbnail"
           alt=""
@@ -124,52 +128,45 @@
         >
           {{ channelName }}
         </h3>
-      </router-link>
-      <div
-        v-else
-        class="playlistChannel"
-      >
-        <h3
-          class="channelName"
-          dir="auto"
-        >
-          {{ channelName }}
-        </h3>
-      </div>
+      </component>
 
       <div class="playlistOptionsAndSearch">
         <div class="playlistOptions">
-          <FtIconButton
+          <template
             v-if="editMode"
-            :title="$t('User Playlists.Save Changes')"
-            :disabled="playlistPersistenceDisabled"
-            :icon="['fas', 'save']"
-            theme="secondary"
-            @click="savePlaylistInfo"
-          />
-          <FtIconButton
-            v-if="editMode"
-            :title="$t('User Playlists.Cancel')"
-            :icon="['fas', 'times']"
-            theme="secondary"
-            @click="exitEditMode"
-          />
-          <FtIconButton
-            v-if="!editMode && isUserPlaylist"
-            :title="markedAsQuickBookmarkTarget ? $t('User Playlists.Quick Bookmark Enabled') : $t('User Playlists.Enable Quick Bookmark With This Playlist')"
-            :icon="markedAsQuickBookmarkTarget ? ['fas', 'bookmark'] : ['far', 'bookmark']"
-            :disabled="markedAsQuickBookmarkTarget"
-            :theme="markedAsQuickBookmarkTarget ? 'secondary' : 'base-no-default'"
-            @disabled-click="handleQuickBookmarkEnabledDisabledClick"
-            @click="enableQuickBookmarkForThisPlaylist"
-          />
-          <FtIconButton
-            v-if="!editMode && isUserPlaylist"
-            :title="$t('User Playlists.Edit Playlist Info')"
-            :icon="['fas', 'edit']"
-            theme="secondary"
-            @click="enterEditMode"
-          />
+          >
+            <FtIconButton
+              :title="$t('User Playlists.Save Changes')"
+              :disabled="playlistPersistenceDisabled"
+              :icon="['fas', 'save']"
+              theme="secondary"
+              @click="savePlaylistInfo"
+            />
+            <FtIconButton
+              :title="$t('User Playlists.Cancel')"
+              :icon="['fas', 'times']"
+              theme="secondary"
+              @click="exitEditMode"
+            />
+          </template>
+          <template
+            v-else-if="isUserPlaylist"
+          >
+            <FtIconButton
+              :title="markedAsQuickBookmarkTarget ? $t('User Playlists.Quick Bookmark Enabled') : $t('User Playlists.Enable Quick Bookmark With This Playlist')"
+              :icon="markedAsQuickBookmarkTarget ? ['fas', 'bookmark'] : ['far', 'bookmark']"
+              :disabled="markedAsQuickBookmarkTarget"
+              :theme="markedAsQuickBookmarkTarget ? 'secondary' : 'base-no-default'"
+              @disabled-click="handleQuickBookmarkEnabledDisabledClick"
+              @click="enableQuickBookmarkForThisPlaylist"
+            />
+            <FtIconButton
+              :title="$t('User Playlists.Edit Playlist Info')"
+              :icon="['fas', 'edit']"
+              theme="secondary"
+              @click="enterEditMode"
+            />
+          </template>
           <FtIconButton
             v-if="videoCount > 0 && showPlaylists && !editMode"
             :title="$t('User Playlists.Copy Playlist')"
@@ -269,7 +266,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { useI18n } from '../../composables/use-i18n-polyfill'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import FtFlexBox from '../ft-flex-box/ft-flex-box.vue'
@@ -363,6 +360,10 @@ const props = defineProps({
   infoSource: {
     type: String,
     required: true,
+  },
+  isUnviewable: {
+    type: Boolean,
+    default: false,
   },
   moreVideoDataAvailable: {
     type: Boolean,
@@ -957,6 +958,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', keyboardShortcutHandler)
 })
+
+const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
 </script>
 
 <style scoped lang="scss" src="./PlaylistInfo.scss" />

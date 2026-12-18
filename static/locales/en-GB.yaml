@@ -90,6 +90,7 @@ Search Filters:
     3D: 3D
     Location: Location
   Clear Filters: Clear Filters
+  No results found: No results found. Try different keywords or adjust the search filters
 Subscriptions:
     # On Subscriptions Page
   Subscriptions: 'Subscriptions'
@@ -98,11 +99,13 @@ Subscriptions:
   This profile has a large number of subscriptions. Forcing RSS to avoid rate limiting: This profile has a large number of subscriptions.  Forcing RSS to avoid rate limiting
   Error Channels: Channels with errors
   Disabled Automatic Fetching: You have disabled automatic subscription fetching. Refresh subscriptions to see them here.
-  Empty Channels: Your subscribed channels currently does not have any videos.
+  Empty Channels: Your subscribed channels currently do not have any videos.
   Subscriptions Tabs: Subscriptions tabs
   All Subscription Tabs Hidden: All subscription tabs are hidden. To see content here, please unhide some tabs in the ‘{subsection}’ section in ‘{settingsSection}’.
   Empty Posts: Your subscribed channels currently do not have any posts.
   Load More Posts: Load more posts
+  Posts:
+    RSS Message: YouTube does not provide RSS feeds for posts. Disable the "{rssSetting}" setting to view posts or enable the "{hideSetting}" setting to hide this tab.
 Trending:
   Trending: 'Trending'
   Trending Tabs: Trending Tabs
@@ -194,6 +197,9 @@ User Playlists:
   The playlist has been successfully exported: The playlist has been successfully exported
   TotalTimePlaylist: 'Total time: {duration}'
   Export list of URLs: Export list of URLs
+  Move Video to the Top: Move Video to the Top
+  Move Video to the Bottom: Move Video to the Bottom
+  This playlist is private or does not exist.: This playlist is private or does not exist.
 History:
   # On History Page
   History: 'History'
@@ -381,8 +387,8 @@ Settings:
     Scroll Volume Over Video Player: 'Scroll Volume Over Video Player'
     Default Volume: 'Default volume'
     Default Playback Rate: 'Default playback rate'
-    Default Video Format:
-      Default Video Format: 'Default video format'
+    Default Media Format:
+      Default Media Format: 'Default media format'
       Dash Formats: 'DASH formats'
       Legacy Formats: 'Legacy formats'
       Audio Formats: 'Audio formats'
@@ -417,7 +423,10 @@ Settings:
       Format Label: Screenshot format
       Modes:
         Ask Path: Ask for Save Folder
+        Save To Folder: Save to Folder
+        Clipboard: Copy to Clipboard
       File Name Label: Filename pattern
+      Mode: Screenshot Mode
     Skip by Scrolling Over Video Player: Skip by scrolling over video player
     Autoplay Interruption Timer: Autoplay Interruption Timer
     Default Viewing Mode:
@@ -426,6 +435,9 @@ Settings:
       Picture in Picture: Picture in Picture
       External Player: External Player ({externalPlayerName})
       Theater: Cinema
+      Full Window (Always On): Full Window (Always On)
+      Full Screen (Always On): Full Screen (Always On)
+      Tooltip: Most default viewing modes are only applied at the start of each watch session. Changes made during the session persist until it ends. Always-on viewing modes are applied whenever you switch to a new video, regardless of any viewing mode changes made when viewing the previous video.
   External Player Settings:
     External Player Settings: External Player
     External Player: External Player
@@ -496,7 +508,6 @@ Settings:
     Import Playlists: Import playlists
     Export Playlists: Export playlists
     Playlist insufficient data: Insufficient data for ‘{playlist}’ playlist, skipping item
-    All playlists has been successfully imported: All playlists has been successfully imported
     All playlists has been successfully exported: All playlists has been successfully exported
     Playlist File: Playlist file
     Subscription File: Subscription file
@@ -511,6 +522,16 @@ Settings:
     Export search history: Export search history
     All search history has been successfully imported: All search history has been successfully imported
     All search history has been successfully exported: All search history has been successfully exported
+    Settings File: Settings File
+    Import Settings: Import Settings
+    Export Settings: Export Settings
+    Settings Tooltip: Settings that are OS/user-specific or experimental cannot be exported or imported (e.g., proxy, external player, screenshot folder...)
+    All settings have been successfully imported: All settings have been successfully imported
+    All settings have been successfully exported: All settings have been successfully exported
+    Setting object has insufficient data, skipping item: Setting object has insufficient data, skipping item
+    Unknown setting key: 'Unknown setting key: {key}'
+    Non-transferable setting key: 'Non-transferable setting key: {key}'
+    Playlists have been successfully imported: 1/{total} playlist has been successfully imported | {count}/{total} playlists have been successfully imported
   Distraction Free Settings:
     Hide Live Chat: Hide Live Chat
     Hide Popular Videos: Hide Popular Videos
@@ -559,6 +580,10 @@ Settings:
     Hide Channel Home: Hide Channel "Home" Tab
     Show Added Items: Show Added Items
     Hide Channel Courses: Hide Channel "Courses" Tab
+    Hide Channel Shows: Hide Channel "Shows" Tab
+    Add: Add
+    Remove: Remove
+    More Items Count: +{count} more…
   The app needs to restart for changes to take effect. Restart and apply change?: The app needs to restart for changes to take effect. Do you want to restart and apply the changes?
   Proxy Settings:
     Error getting network information. Is your proxy configured properly?: Error getting network information. Is your proxy configured properly?
@@ -592,16 +617,22 @@ Settings:
     UseDeArrowTitles: Use DeArrow video titles
     'DeArrow Thumbnail Generator API Url (Default is https://dearrow-thumb.ajay.app)': DeArrow Thumbnail Generator API URL (Default is https://dearrow-thumb.ajay.app)
     UseDeArrowThumbnails: Use DeArrow for thumbnails
+    Excluded Channels:
+      Disabled Message: Some channels were excluded using ID and weren't processed. Feature is blocked while those IDs are updating
+      Excluded Channels: Excluded Channels
+      Tooltip: Enter a channel ID to have SponsorBlock disabled. Sponsor segments in videos from this channel won't be skipped. The channel ID entered must be a complete match and is case sensitive.
   Parental Control Settings:
     Hide Unsubscribe Button: Hide Unsubscribe button
     Parental Control Settings: Parental Control
     Show Family Friendly Only: Show family-friendly only
     Hide Search Bar: Hide search bar
     Hide Uploader on Watch page: Hide Uploader on Watch page
+    Disable Channel Links: Disable Channel Links
   Experimental Settings:
     Replace HTTP Cache: Replace HTTP cache
     Experimental Settings: Experimental
     Warning: These settings are experimental, they may cause crashes while enabled. Making backups is highly recommended. Use at your own risk!
+    Disable Hardware Acceleration: Disable Hardware Acceleration
   Password Dialog:
     Password: Password
     Enter Password To Unlock: Enter password to unlock settings
@@ -612,13 +643,15 @@ Settings:
     Set Password: Set password
   Sort Settings Sections (A-Z): Sort settings sections (A-Z)
   Return to Settings Menu: Return to Settings Menu
+  Search Settings: Search Settings
+  Settings found: 1 setting found | {count} settings found
+  No Matching Settings: No settings match your search.
 About:
   #On About page
   About: About
   Help: Help
   Donate: Donate
   Beta: Beta
-  Email: E-mail
   FAQ: FAQ
   Credits: Credits
   Website: Website
@@ -682,6 +715,7 @@ Profile:
   Edit Profile Name: Edit profile name
   Open Profile Dropdown: Open profile dropdown
   Close Profile Dropdown: Close profile dropdown
+  Go To Profile Manager: Go to Profile Manager
 Channel:
   Subscribe: 'Subscribe'
   Unsubscribe: 'Unsubscribe'
@@ -692,11 +726,11 @@ Channel:
   Your search results have returned 0 results: 'Your search results have returned 0 results'
   Videos:
     Videos: 'Videos'
-    This channel does not currently have any videos: 'This channel does not currently have any videos'
     Sort Types:
       Newest: 'Newest'
       Oldest: 'Oldest'
       Most Popular: 'Most Popular'
+    This channel has videos but none could be displayed, try fetching more: This channel has videos but none could be displayed, try fetching more
   Playlists:
     Playlists: 'Playlists'
     This channel does not currently have any playlists: 'This channel does not currently have any playlists'
@@ -714,6 +748,7 @@ Channel:
     Details: Details
     Joined: Joined
     Location: Location
+    Links: Links
   This channel does not exist: This channel does not exist
   Channel Tabs: Channel tabs
   This channel does not allow searching: This channel does not allow searching
@@ -743,6 +778,10 @@ Channel:
   Courses:
     Courses: Courses
     This channel does not currently have any courses: This channel does not currently have any courses
+  View All: View All
+  Shows:
+    Shows: Shows
+    This channel does not currently have any shows: This channel does not currently have any shows
 Video:
   Mark As Watched: 'Mark As Watched'
   Remove From History: 'Remove From History'
@@ -844,7 +883,7 @@ Video:
     Skipped segment: 'Skipped {segmentCategory} segment'
     Autoplay is off: Autoplay is off
     Autoplay is on: Autoplay is on
-  IP block: YouTube has blocked your IP address from watching videos. Please try switching to a different VPN or proxy.
+  IP block: YouTube has blocked your IP address from watching videos, or this video may contain content featuring minors that YouTube restricts access to for signed-out users. If this is an IP block, try switching to a different VPN or proxy.
   Unlisted: Unlisted
   MembersOnly: Members-only videos cannot be watched with FreeTube as they require Google login and paid membership to the uploader's channel.
   AgeRestricted: Age-restricted videos cannot be watched with FreeTube as they require Google login and using an age-verified YouTube account.
@@ -859,6 +898,19 @@ Video:
     'Remaining preroll-ad time: {remindingTimeSeconds}s': 'Remaining preroll-ad time: {remindingTimeSeconds}s'
     'Remaining SABR backoff time: {remindingTimeSeconds}s': 'Remaining SABR backoff time: {remindingTimeSeconds}s'
   Popout Live Chat: Popout Chat
+  Private: Private videos cannot be watched in FreeTube as they require Google login and ownership of the video.
+  Enable SponsorBlock on Channel: Enable SponsorBlock on Channel
+  Disable SponsorBlock on Channel: Disable SponsorBlock on Channel
+  Collapse Playlist: Collapse Playlist
+  Expand Playlist: Expand Playlist
+  AI: AI
+  'AI: Content was made with AI': 'AI: Content was made with AI'
+  How this was made: How this was made
+  Station: Station
+  Premiere: Premiere
+  Reload Page: Reload Page
+  Playlist:
+    Unavailable videos are hidden: 1 unavailable video is hidden | {count} unavailable videos are hidden
 Playlist:
   #& About
   Playlist: Playlist
@@ -909,7 +961,6 @@ Mini Player: 'Mini Player'
 Comments:
   Comments: 'Comments'
   Click to View Comments: 'Click to View Comments'
-  Getting comment replies, please wait: 'Getting comment replies, please wait'
   There are no more comments for this video: 'There are no more comments for this video'
   Hide Comments: 'Hide Comments'
   # Context: View 10 Replies, View 1 Reply
@@ -924,9 +975,10 @@ Comments:
   View {replyCount} replies: View 1 reply | View {replyCount} replies
   Subscribed: Subscribed
   There are no comments available for this post: There are no comments available for this post
-  Hide {replyCount} replies: Hide 1 reply | Hide {replyCount} replies
+  Hide Replies: Hide reply | Hide replies
   View 1 reply from {channelName}: View 1 reply from {channelName}
   View {replyCount} replies from {channelName} and others: View {replyCount} replies from {channelName} and others
+  Loading replies: Loading replies...
 Up Next: 'Up Next'
 Description:
   Expand Description: '...more'
@@ -955,7 +1007,7 @@ Tooltips:
     Fetch Feeds from RSS: When enabled, FreeTube will use RSS instead of its default method to grab your subscription feed. RSS is faster and prevents IP blocking, but it doesn’t provide certain information like video duration, live status or posts
     Fetch Automatically: When enabled, FreeTube will automatically fetch your subscription feed on startup and when a new window is opened.
   Player Settings:
-    Default Video Format: Set the formats used when a video plays. DASH formats can play higher qualities. Legacy formats are limited to a max of 360p but use less bandwidth. Audio formats are audio only streams.
+    Default Media Format: Set the formats used when a video plays. DASH formats can play higher qualities. Legacy formats are limited to a max of 360p but use less bandwidth. Audio formats are audio only streams.
     Proxy Videos Through Invidious: Will connect to Invidious to serve videos instead of making a direct connection to YouTube.
     Scroll Playback Rate Over Video Player: While the cursor is over the video, press and hold the Control key (Command Key on Mac) and scroll the mouse wheel forwards or backwards to control the playback rate. Press and hold the Control key (Command Key on Mac) and left click the mouse to quickly return to the default playback rate (1x unless it has been changed in the settings).
     Skip by Scrolling Over Video Player: Use the scroll wheel to skip through the video, MPV style.
@@ -993,6 +1045,8 @@ Default Invidious instance has been set to {instance}: Default Invidious instanc
 Search Bar:
   Clear Input: Clear input
   Remove: Remove
+  Open Search Container: Open Search Container
+  Search: Search
 External link opening has been disabled in the general settings: External link opening has been disabled in the general settings
 Are you sure you want to open this link?: Are you sure you want to open this link?
 Screenshot Error: Screenshot failed. {error}
@@ -1114,3 +1168,5 @@ KeyboardShortcutPrompt:
 shortcutLabelSeparator: ｜
 Compact side navigation: Compact side navigation
 Expand side navigation: Expand side navigation
+Screenshot Clipboard Success: Saved screenshot to clipboard
+Screenshot Clipboard Error: Screenshot copy to clipboard failed

@@ -21,17 +21,16 @@
         @clear="() => handleQueryChange('')"
       />
       <div
+        v-if="fullData.length > 1"
         class="optionsRow"
       >
         <FtToggleSwitch
-          v-if="fullData.length > 1"
           :label="t('History.Case Sensitive Search')"
           :compact="true"
           :default-value="doCaseSensitiveSearch"
           @change="doCaseSensitiveSearch = !doCaseSensitiveSearch"
         />
         <FtSelect
-          v-if="fullData.length > 1"
           class="sortSelect"
           :placeholder="t('Global.Sort By')"
           :value="sortBy"
@@ -82,7 +81,7 @@
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { useI18n } from '../../composables/use-i18n-polyfill'
+import { useI18n } from 'vue-i18n'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 
 import FtAutoLoadNextPageWrapper from '../../components/FtAutoLoadNextPageWrapper.vue'

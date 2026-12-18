@@ -4,7 +4,7 @@
 
 # FreeMikuFans — Bilibili × YouTube 聚合客户端
 
-FreeMikuFans 是基于 [FreeTube](https://github.com/FreeTubeApp/FreeTube) v0.24.0 的衍生分支，在保持原版 YouTube 隐私友好客户端全部功能的基础上，**新增 Bilibili 视频源支持**。使用 Electron + Vue 3 + Shaka Player 构建。
+FreeMikuFans 是基于 [FreeTube](https://github.com/FreeTubeApp/FreeTube) v0.26.1 的衍生分支，在保持原版 YouTube 隐私友好客户端全部功能的基础上，**新增 Bilibili 视频源支持**。使用 Electron + Vue 3 + Shaka Player 构建。
 
 <p align="center">
   <a href="https://www.gnu.org/licenses/agpl-3.0.html">

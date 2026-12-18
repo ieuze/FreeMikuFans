@@ -11,8 +11,7 @@
       :aria-controls="id + 'list'"
       @click="toggleProfileList"
       @mousedown="handleIconMouseDown"
-      @keydown.space.prevent="toggleProfileList"
-      @keydown.enter.prevent="toggleProfileList"
+      @keydown.enter.space.prevent="toggleProfileList"
     >
       <div
         class="initial"
@@ -39,6 +38,7 @@
       <FtIconButton
         class="profileSettings"
         :icon="['fas', 'sliders-h']"
+        :title="$t('Profile.Go To Profile Manager')"
         @click="openProfileSettings"
       />
       <div
@@ -84,7 +84,7 @@
 
 <script setup>
 import { computed, nextTick, ref, useId, useTemplateRef } from 'vue'
-import { useI18n } from '../../composables/use-i18n-polyfill'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import FtCard from '../ft-card/ft-card.vue'

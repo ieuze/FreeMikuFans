@@ -1,9 +1,9 @@
 import packageDetails from '../package.json' with { type: 'json' }
 
-/** @type {import('electron-builder').Configuration} */
+/** @satisfies {import('electron-builder').Configuration} */
 export default {
   appId: `io.freetubeapp.${packageDetails.name}`,
-  copyright: 'Copyleft © 2020-2026 freetubeapp@protonmail.com',
+  copyright: 'Copyleft © 2020-2026',
   // asar: false,
   // compression: 'store',
   productName: packageDetails.productName,
@@ -50,9 +50,9 @@ export default {
     }
   },
   linux: {
-    category: 'Network',
+    category: 'AudioVideo;Video;Player;Feed;Network',
     icon: '_icons/icon.svg',
-    target: ['deb', 'zip', '7z', 'rpm', 'AppImage', 'pacman'],
+    target: ['deb', 'zip', '7z', 'rpm', 'AppImage', 'pacman'], // 'flatpak'],
   },
   // See the following issues for more information
   // https://github.com/jordansissel/fpm/issues/1503
@@ -73,6 +73,36 @@ export default {
       'libsecret-1-0'
     ]
   },
+  toolsets: {
+    appimage: '1.0.3'
+  },
+
+  // NOTE: this exists purely for local development builds, we will not provide support for flatpaks built this way!
+  // This is here if unofficial builds need to be made
+  // The arguments and versions below are examples only and may become outdated
+  // The source of truth for the current Flatpak configuration is the Flathub repository
+  /*
+  flatpak: {
+    // install flatpak builder
+    // install electron app from flathub. Ex: flatpak install flathub org.electronjs.Electron2.BaseApp/x86_64/25.08
+    finishArgs: [
+      '--device=dri',
+      '--share=ipc',
+      '--socket=wayland',
+      '--socket=fallback-x11',
+      '--socket=pulseaudio',
+      '--share=network',
+      '--own-name=org.mpris.MediaPlayer2.chromium.*',
+      '--own-name=org.mpris.MediaPlayer2.freetube',
+      '--talk-name=org.freedesktop.PowerManagement',
+      '--talk-name=org.freedesktop.ScreenSaver',
+      '--talk-name=org.gnome.SessionManager',
+      '--talk-name=org.gnome.SettingsDaemon'
+    ],
+    runtimeVersion: '25.08',
+    baseVersion: '25.08',
+  },
+  */
   mac: {
     category: 'public.app-category.utilities',
     icon: '_icons/iconMac.icns',
@@ -93,7 +123,12 @@ export default {
       NSBluetoothPeripheralUsageDescription: undefined,
       NSCameraUsageDescription: undefined,
       NSMicrophoneUsageDescription: undefined,
-    }
+    },
+
+    // Enable ad-hoc signing
+    // If we skip signing entirely, macOS says that the application is damaged, which makes users open bug reports.
+    // With an ad-hoc signature it still refuses to launch by default but with the reason that it cannot verify the signature
+    identity: '-'
   },
   win: {
     icon: '_icons/icon.ico',

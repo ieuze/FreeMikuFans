@@ -1,10 +1,10 @@
-import { defineComponent } from 'vue'
+import { defineComponent, shallowRef } from 'vue'
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { mapActions, mapMutations } from 'vuex'
 import shaka from 'shaka-player'
 import { Utils, YTNodes } from 'youtubei.js'
 import FtLoader from '../../components/FtLoader/FtLoader.vue'
-import FtShakaVideoPlayer from '../../components/ft-shaka-video-player/ft-shaka-video-player.vue'
+import FtShakaVideoPlayer from '../../components/FtShakaVideoPlayer/FtShakaVideoPlayer.vue'
 import WatchVideoInfo from '../../components/WatchVideoInfo/WatchVideoInfo.vue'
 import WatchVideoChapters from '../../components/WatchVideoChapters/WatchVideoChapters.vue'
 import WatchVideoDescription from '../../components/WatchVideoDescription/WatchVideoDescription.vue'
@@ -13,12 +13,17 @@ import WatchVideoLiveChat from '../../components/WatchVideoLiveChat/WatchVideoLi
 import WatchVideoPlaylist from '../../components/WatchVideoPlaylist/WatchVideoPlaylist.vue'
 import WatchVideoRecommendations from '../../components/WatchVideoRecommendations/WatchVideoRecommendations.vue'
 import FtAgeRestricted from '../../components/FtAgeRestricted/FtAgeRestricted.vue'
+import { calculateColorLuminance } from '../../helpers/colors'
 import {
+  buildChaptersVttFile,
   buildVTTFileLocally,
   copyToClipboard,
   extractNumberFromString,
   formatDurationAsTimestamp,
   formatNumber,
+  formatSubscriberCount,
+  throttle,
+  getLocalesWithFallback,
   showToast
 } from '../../helpers/utils'
 import {
@@ -43,6 +48,7 @@ import {
 } from '../../helpers/api/bilibili'
 import { sortCaptions } from '../../helpers/player/utils'
 import { MANIFEST_TYPE_SABR } from '../../helpers/player/SabrManifestParser'
+import { useI18n } from 'vue-i18n'
 
 /**
  * @typedef {{
@@ -60,6 +66,10 @@ import { MANIFEST_TYPE_SABR } from '../../helpers/player/SabrManifestParser'
 
 const MANIFEST_TYPE_DASH = 'application/dash+xml'
 const MANIFEST_TYPE_HLS = 'application/x-mpegurl'
+const UNAVAILABLE_VIDEO_THUMBNAILS = {
+  light: 'https://www.youtube.com/img/desktop/unavailable/unavailable_video.png',
+  dark: 'https://www.youtube.com/img/desktop/unavailable/unavailable_video_dark_theme.png'
+}
 
 export default defineComponent({
   name: 'Watch',
@@ -87,6 +97,13 @@ export default defineComponent({
 
     next()
   },
+  setup: function () {
+    const { t, locale } = useI18n()
+
+    const liveChat = shallowRef(null)
+
+    return { t, currentLocale: locale, liveChat }
+  },
   data: function () {
     return {
       startNextVideoInFullscreen: false,
@@ -98,7 +115,6 @@ export default defineComponent({
       videoPlayerLoaded: false,
       isFamilyFriendly: false,
       isLive: false,
-      liveChat: null,
       isLiveContent: false,
       isUpcoming: false,
       isPostLiveDvr: false,
@@ -136,6 +152,8 @@ export default defineComponent({
       sabrData: null,
       legacyFormats: [],
       captions: [],
+      /** @type {import('youtubei.js').Misc.Format[]} */
+      hlsAudioMetadata: [],
       /** @type {'EQUIRECTANGULAR' | 'EQUIRECTANGULAR_THREED_TOP_BOTTOM' | 'MESH'| null} */
       vrProjection: null,
       autoplayNextRecommendedVideo: false,
@@ -165,10 +183,14 @@ export default defineComponent({
       errorMessage: null,
       /** @type {string[]|null} */
       customErrorIcon: null,
+      thumbnailOnly: false,
       videoGenreIsMusic: false,
+      contentDisclosures: null,
       /** @type {Date|null} */
       streamingDataExpiryDate: null,
       currentPlaybackRate: null,
+
+      isReloadingView: false,
     }
   },
   computed: {
@@ -254,20 +276,11 @@ export default defineComponent({
       return (!this.watchingPlaylist && !this.hideRecommendedVideos && !!this.nextRecommendedVideo) ||
       (this.watchingPlaylist && !this.$refs.watchVideoPlaylist?.shouldStopDueToPlaylistEnd)
     },
-    currentLocale: function () {
-      return this.$i18n.locale
-    },
     hideChapters: function () {
       return this.$store.getters.getHideChapters
     },
-    channelsHidden() {
-      return JSON.parse(this.$store.getters.getChannelsHidden).map((ch) => {
-        // Legacy support
-        if (typeof ch === 'string') {
-          return { name: ch, preferredName: '', icon: '' }
-        }
-        return ch
-      })
+    channelsHiddenIdSet() {
+      return this.$store.getters.getChannelsHiddenIdSet
     },
     forbiddenTitles() {
       return JSON.parse(this.$store.getters.getForbiddenTitles.toLowerCase())
@@ -286,7 +299,7 @@ export default defineComponent({
     },
     nextRecommendedVideo: function () {
       return this.recommendedVideos.find((video) =>
-        !this.isHiddenVideo(this.forbiddenTitles, this.channelsHidden, video)
+        !this.isHiddenVideo(this.forbiddenTitles, this.channelsHiddenIdSet, video)
       )
     },
     startTimeSeconds: function () {
@@ -318,6 +331,16 @@ export default defineComponent({
       // `this.$refs.player?.hasLoaded` cannot be used in computed property
       return !this.isLoading
     },
+
+    chaptersSrc() {
+      if (this.videoChapters.length > 0) {
+        const vttText = buildChaptersVttFile(this.videoChapters)
+
+        return `data:text/vtt,${encodeURIComponent(vttText)}`
+      } else {
+        return ''
+      }
+    }
   },
   watch: {
     async $route() {
@@ -342,42 +365,93 @@ export default defineComponent({
   },
   methods: {
     async reloadView() {
-      await this.handleRouteChange()
+      if (this.isReloadingView) { return }
 
-      if (this.$refs.player) {
-        await this.destroyPlayer()
-      }
+      try {
+        this.isReloadingView = true
 
-      // react to route changes...
-      this.videoId = this.$route.params.id
+        await this.handleRouteChange()
 
-      this.firstLoad = true
-      this.videoPlayerLoaded = false
-      this.errorMessage = null
-      this.customErrorIcon = null
-      this.activeFormat = this.defaultVideoFormat
-      this.sabrData = null
-      this.videoStoryboardSrc = ''
-      this.captions = []
-      this.vrProjection = null
-      this.videoCurrentChapterIndex = 0
-      this.videoGenreIsMusic = false
+        if (this.$refs.player) {
+          await this.destroyPlayer()
+        }
 
-      this.checkIfTimestamp()
-      this.checkIfPlaylist()
+        // react to route changes...
+        this.videoId = this.$route.params.id
+        this.resetVideoState()
 
-      switch (this.backendPreference) {
-        case 'local':
-          await this.getVideoInformationLocal()
-          break
-        case 'invidious':
-          this.getVideoInformationInvidious()
-          break
-        case 'bilibili':
-          this.getVideoInformationBilibili()
-          break
+        this.firstLoad = true
+        this.videoPlayerLoaded = false
+        this.activeFormat = this.defaultVideoFormat
+
+        this.checkIfTimestamp()
+        this.checkIfPlaylist()
+        this.setViewingModeOnRouteChange()
+
+        switch (this.backendPreference) {
+          case 'local':
+            await this.getVideoInformationLocal()
+            break
+          case 'invidious':
+            this.getVideoInformationInvidious()
+            break
+          case 'bilibili':
+            this.getVideoInformationBilibili()
+            break
+        }
+      } finally {
+        this.isReloadingView = false
       }
     },
+
+    resetVideoState: function () {
+      this.isLoading = true
+      this.isFamilyFriendly = false
+      this.isLive = false
+      this.liveChat = null
+      this.isLiveContent = false
+      this.isUpcoming = false
+      this.isPostLiveDvr = false
+      this.isUnlisted = false
+      this.upcomingTimestamp = null
+      this.upcomingTimeLeft = null
+      this.thumbnail = ''
+      this.videoTitle = ''
+      this.videoDescription = ''
+      this.videoDescriptionHtml = ''
+      this.license = ''
+      this.contentDisclosures = null
+      this.videoViewCount = 0
+      this.videoLikeCount = 0
+      this.videoDislikeCount = 0
+      this.videoLengthSeconds = 0
+      this.videoChapters = []
+      this.videoCurrentChapterIndex = 0
+      this.videoChaptersKind = 'chapters'
+      this.channelName = ''
+      this.channelThumbnail = ''
+      this.channelId = ''
+      this.channelSubscriptionCountText = ''
+      this.videoPublished = 0
+      this.premiereDate = undefined
+      this.videoStoryboardSrc = ''
+      this.manifestSrc = null
+      this.manifestMimeType = MANIFEST_TYPE_DASH
+      this.sabrData = null
+      this.legacyFormats = []
+      this.captions = []
+      this.vrProjection = null
+      this.recommendedVideos = []
+      this.playabilityStatus = ''
+      this.adEndTimeUnixMs = 0
+      this.errorMessage = null
+      this.thumbnailOnly = false
+      this.customErrorIcon = null
+      this.videoGenreIsMusic = false
+      this.streamingDataExpiryDate = null
+      this.updateTitle()
+    },
+
     onMountedDependOnLocalStateLoading() {
       // Prevent running twice
       if (this.onMountedRun) { return }
@@ -414,13 +488,26 @@ export default defineComponent({
           this.useTheatreMode = this.theatrePossible
           break
         case 'fullscreen':
+        case 'fullscreen_always_on':
           this.startNextVideoInFullscreen = true
           break
         case 'fullwindow':
+        case 'fullwindow_always_on':
           this.startNextVideoInFullwindow = true
           break
         case 'pip':
           this.startNextVideoInPip = true
+      }
+    },
+
+    setViewingModeOnRouteChange: function () {
+      switch (this.defaultViewingMode) {
+        case 'fullscreen_always_on':
+          this.startNextVideoInFullscreen = true
+          break
+        case 'fullwindow_always_on':
+          this.startNextVideoInFullwindow = true
+          break
       }
     },
 
@@ -439,7 +526,32 @@ export default defineComponent({
 
       try {
         const videoInfo = await getLocalVideoInfo(this.videoId)
-        const { info: result, poToken, clientInfo, adEndTimeUnixMs } = videoInfo
+        const { info: result, poToken, clientInfo, adEndTimeUnixMs, contentDisclosures } = videoInfo
+
+        const playabilityStatus = result.playability_status
+        this.playabilityStatus = playabilityStatus.status
+
+        if (playabilityStatus.status === 'LOGIN_REQUIRED' &&
+            (playabilityStatus.error_screen?.reason?.text === 'Private video' || playabilityStatus.reason === 'Private video')) {
+          // Private videos cannot be played in FreeTube, as they require to be logged as the owner of the video
+          // so there is no point continuing or trying any other backends as it will always fail
+          this.errorMessage = this.t('Video.Private')
+          this.thumbnailOnly = true
+          this.thumbnail = this.getUnavailableVideoThumbnail()
+          this.isLoading = false
+          this.updateTitle()
+          return
+        }
+
+        // The apostrophe is intentionally that one (char code 8217), because that is the one YouTube uses
+        const BOT_MESSAGE = 'Sign in to confirm you’re not a bot'
+
+        if (playabilityStatus.status === 'LOGIN_REQUIRED' && !result.primary_info && playabilityStatus.reason === BOT_MESSAGE) {
+          // Full captcha page, nothing usable was returned
+          throw new Error(this.t('Video.IP block'))
+        }
+
+        this.contentDisclosures = contentDisclosures || null
 
         this.adEndTimeUnixMs = adEndTimeUnixMs
 
@@ -448,9 +560,9 @@ export default defineComponent({
         this.recommendedVideos = result.watch_next_feed
           ?.filter((item) => {
             return item.type === 'CompactVideo' || item.type === 'CompactMovie' ||
-              (item.type === 'LockupView' && item.content_type === 'VIDEO')
+              (item.type === 'LockupView' && (item.content_type === 'VIDEO' || item.content_type === 'STATION' || item.content_type === 'MOVIE'))
           })
-          .map(parseLocalWatchNextVideo)
+          .map(parseLocalWatchNextVideo).filter(_ => _)
           // place watched recommended videos last
           .sort(this.sortWatchedVideosLast) ?? []
 
@@ -463,12 +575,12 @@ export default defineComponent({
         // extract localised title first and fall back to the not localised one
         this.videoTitle = result.primary_info?.title.text?.trim() ?? result.basic_info.title?.trim()
         this.videoViewCount = result.basic_info.view_count ?? (result.primary_info.view_count ? extractNumberFromString(result.primary_info.view_count.text) : null)
-        this.license = result.secondary_info.metadata.rows.find(element => element.title?.text === 'License')?.contents[0]?.text
+        this.license = result.secondary_info?.metadata?.rows?.find(element => element.title?.text === 'License')?.contents[0]?.text
 
-        this.channelId = result.basic_info.channel_id ?? result.secondary_info.owner?.author.id
-        this.channelName = result.basic_info.author ?? result.secondary_info.owner?.author.name
+        this.channelId = result.basic_info.channel_id ?? result.secondary_info?.owner?.author.id
+        this.channelName = result.basic_info.author ?? result.secondary_info?.owner?.author.name
 
-        if (result.secondary_info.owner?.author) {
+        if (result.secondary_info?.owner?.author) {
           this.channelThumbnail = result.secondary_info.owner.author.best_thumbnail?.url ?? ''
         } else {
           this.channelThumbnail = ''
@@ -532,15 +644,17 @@ export default defineComponent({
         this.isPostLiveDvr = !!result.basic_info.is_post_live_dvr
         this.isUnlisted = !!result.basic_info.is_unlisted
 
-        const subCount = !result.secondary_info.owner.subscriber_count.isEmpty() ? parseLocalSubscriberCount(result.secondary_info.owner.subscriber_count.text) : NaN
+        const subscriberCount = result.secondary_info?.owner?.subscriber_count
+        const subCount = (subscriberCount != null && !subscriberCount.isEmpty()) ? parseLocalSubscriberCount(subscriberCount.text) : NaN
 
         if (!isNaN(subCount)) {
-          this.channelSubscriptionCountText = formatNumber(subCount, subCount >= 10000 ? { notation: 'compact' } : undefined)
+          this.channelSubscriptionCountText = subCount >= 10000 ? formatNumber(subCount, { notation: 'compact' }) : formatSubscriberCount(subCount)
         } else {
           this.channelSubscriptionCountText = ''
         }
 
         let chapters = []
+        let chaptersKind = 'chapters'
         if (!this.hideChapters) {
           const rawChapters = result.player_overlays?.decorated_player_bar?.player_bar?.markers_map
             ?.find(marker => marker.marker_key === 'DESCRIPTION_CHAPTERS')?.value.chapters
@@ -574,9 +688,9 @@ export default defineComponent({
                   })
                 }
               }
-              this.videoChaptersKind = 'keyMoments'
+              chaptersKind = 'keyMoments'
             } else {
-              chapters = this.extractChaptersFromDescription(result.basic_info.short_description ?? result.secondary_info.description.text)
+              chapters = this.extractChaptersFromDescription(result.basic_info.short_description ?? result.secondary_info?.description?.text)
             }
           }
 
@@ -592,12 +706,8 @@ export default defineComponent({
         }
 
         this.videoChapters = chapters
-
-        const playabilityStatus = result.playability_status
-        this.playabilityStatus = playabilityStatus.status
-
-        // The apostrophe is intentionally that one (char code 8217), because that is the one YouTube uses
-        const BOT_MESSAGE = 'Sign in to confirm you’re not a bot'
+        this.videoChaptersKind = chaptersKind
+        this.hlsAudioMetadata = []
 
         const isDrmProtected = result.streaming_data?.adaptive_formats.some(format => format.drm_families || format.drm_track_type)
 
@@ -605,7 +715,7 @@ export default defineComponent({
           if (playabilityStatus.error_screen?.offer_id === 'sponsors_only_video') {
             // Members-only videos can only be watched while logged into a Google account that is a paid channel member
             // so there is no point trying any other backends as it will always fail
-            this.errorMessage = this.$t('Video.MembersOnly')
+            this.errorMessage = this.t('Video.MembersOnly')
             this.customErrorIcon = ['fas', 'money-check-dollar']
             this.isLoading = false
             this.updateTitle()
@@ -613,14 +723,14 @@ export default defineComponent({
           } else if (playabilityStatus.reason === 'Sign in to confirm your age' || (result.has_trailer && result.getTrailerInfo() === null)) {
             // Age-restricted videos can only be watched while logged into a Google account that is age-verified
             // so there is no point trying any other backends as it will always fail
-            this.errorMessage = this.$t('Video.AgeRestricted')
+            this.errorMessage = this.t('Video.AgeRestricted')
             this.isLoading = false
             this.updateTitle()
             return
           } else if (isDrmProtected) {
             // DRM protected videos (e.g. movies) cannot be played in FreeTube,
             // as they require the proprietary and closed source Wideview CDM which is understandably not included in standard Electron builds
-            this.errorMessage = this.$t('Video.DRMProtected')
+            this.errorMessage = this.t('Video.DRMProtected')
             this.isLoading = false
             this.updateTitle()
             return
@@ -629,23 +739,17 @@ export default defineComponent({
           let errorText
 
           if (playabilityStatus.reason === BOT_MESSAGE || playabilityStatus.reason === 'Please sign in') {
-            errorText = this.$t('Video.IP block')
+            errorText = this.t('Video.IP block')
           } else {
             errorText = `[${playabilityStatus.status}] ${playabilityStatus.reason}`
 
-            if (playabilityStatus.error_screen?.subreason) {
-              errorText += `: ${playabilityStatus.error_screen.subreason.text}`
+            const subreason = playabilityStatus.error_screen?.subreason?.text
+            if (subreason) {
+              errorText += `: ${subreason}`
             }
           }
 
-          if (this.backendFallback) {
-            throw new Error(errorText)
-          } else {
-            this.errorMessage = errorText
-            this.isLoading = false
-            this.updateTitle()
-            return
-          }
+          throw new Error(errorText)
         }
 
         if (!this.hideLiveChat && (this.isLive || this.isUpcoming) && result.livechat) {
@@ -655,34 +759,15 @@ export default defineComponent({
         }
 
         if ((this.isLive || this.isPostLiveDvr) && !this.isUpcoming) {
-          let useRemoteManifest = true
+          if (result.streaming_data.dash_manifest_url) {
+            this.manifestSrc = result.streaming_data.dash_manifest_url
+            this.manifestMimeType = MANIFEST_TYPE_DASH
+          } else {
+            this.manifestSrc = result.streaming_data.hls_manifest_url
+            this.manifestMimeType = MANIFEST_TYPE_HLS
 
-          if (this.isPostLiveDvr) {
-            // I wasn't able to get SABR working with Post-Live-DVR yet, so for the moment we'll use YouTube's provided DASH manifest instead.
-            // It only contains the last 4 hours of the stream, instead of starting from the beginning but that is better than nothing.
-            if (
-              result.streaming_data.adaptive_formats[0]?.url ||
-              result.streaming_data.adaptive_formats[0]?.signature_cipher ||
-              result.streaming_data.adaptive_formats[0]?.cipher
-            ) {
-              try {
-                this.manifestSrc = await this.createLocalDashManifest(result, true)
-                this.manifestMimeType = MANIFEST_TYPE_DASH
-                useRemoteManifest = false
-              } catch (error) {
-                console.error(`Failed to generate DASH manifest for this Post Live DVR video ${this.videoId}, falling back to using YouTube's provided one...`, error)
-              }
-            }
-          }
-
-          if (useRemoteManifest) {
-            if (result.streaming_data.dash_manifest_url) {
-              this.manifestSrc = result.streaming_data.dash_manifest_url
-              this.manifestMimeType = MANIFEST_TYPE_DASH
-            } else {
-              this.manifestSrc = result.streaming_data.hls_manifest_url
-              this.manifestMimeType = MANIFEST_TYPE_HLS
-            }
+            this.hlsAudioMetadata = result.streaming_data.adaptive_formats
+              .filter((format) => format.mime_type.startsWith('audio/mp4'))
           }
 
           this.streamingDataExpiryDate = result.streaming_data.expires
@@ -706,7 +791,8 @@ export default defineComponent({
                 value: 'numeric'
               })
             }
-            this.upcomingTimestamp = Intl.DateTimeFormat(this.currentLocale, timestampOptions).format(upcomingTimestamp)
+            const locales = getLocalesWithFallback(this.currentLocale)
+            this.upcomingTimestamp = Intl.DateTimeFormat(locales, timestampOptions).format(upcomingTimestamp)
 
             let upcomingTimeLeft = upcomingTimestamp - now
 
@@ -732,10 +818,11 @@ export default defineComponent({
             // Displays when less than a minute remains
             // Looks better than `Premieres in x seconds`
             if (upcomingTimeLeft < 1) {
-              this.upcomingTimeLeft = this.$t('Video.Published.In less than a minute').toLowerCase()
+              this.upcomingTimeLeft = this.t('Video.Published.In less than a minute').toLowerCase()
             } else {
+              const locales = getLocalesWithFallback(this.currentLocale)
               // TODO a I18n entry for time format might be needed here
-              this.upcomingTimeLeft = new Intl.RelativeTimeFormat(this.currentLocale).format(upcomingTimeLeft, timeUnit)
+              this.upcomingTimeLeft = new Intl.RelativeTimeFormat(locales).format(upcomingTimeLeft, timeUnit)
             }
 
             this.premiereDate = upcomingTimestamp
@@ -801,7 +888,7 @@ export default defineComponent({
           } else {
             // video might be region locked or something else. This leads to no formats being available
             showToast(
-              this.$t('This video is unavailable because of missing formats. This can happen due to country unavailability.'),
+              this.t('This video is unavailable because of missing formats. This can happen due to country unavailability.'),
               7000
             )
             this.handleVideoEnded()
@@ -867,19 +954,31 @@ export default defineComponent({
           }
         }
 
+        if (this.activeFormat === 'legacy' && (this.isLive || this.isPostLiveDvr || this.legacyFormats.length === 0)) {
+          // Legacy wanted as default but unavailable
+          showToast(this.t('Change Format.Legacy formats are not available for this video'))
+          this.handleActiveFormatUnavailable()
+        }
+
         this.isLoading = false
         this.updateTitle()
       } catch (err) {
-        const errorMessage = this.$t('Local API Error (Click to copy)')
-        showToast(`${errorMessage}: ${err}`, 10000, () => {
-          copyToClipboard(err)
-        })
         console.error(err)
-        if (this.backendPreference === 'local' && this.backendFallback && !err.toString().includes('private')) {
-          showToast(this.$t('Falling back to Invidious API'))
+        if (this.backendPreference === 'local' && this.backendFallback && !err.toString().includes('private') && !err.toString().includes('unavailable')) {
+          const errorMessage = this.t('Local API Error (Click to copy)')
+          showToast(`${errorMessage}: ${err}`, 10000, () => {
+            copyToClipboard(err)
+          })
+          showToast(this.t('Falling back to Invidious API'))
           this.getVideoInformationInvidious()
         } else {
           this.isLoading = false
+          this.updateTitle()
+
+          if (!this.thumbnail) {
+            this.thumbnail = this.getUnavailableVideoThumbnail()
+          }
+          this.errorMessage = err.message || err.toString()
         }
       }
     },
@@ -900,7 +999,7 @@ export default defineComponent({
 
           const subCount = parseLocalSubscriberCount(result.subCountText)
           if (!isNaN(subCount)) {
-            this.channelSubscriptionCountText = formatNumber(subCount, subCount >= 10000 ? { notation: 'compact' } : undefined)
+            this.channelSubscriptionCountText = subCount >= 10000 ? formatNumber(subCount, { notation: 'compact' }) : formatSubscriberCount(subCount)
           } else {
             this.channelSubscriptionCountText = ''
           }
@@ -944,6 +1043,7 @@ export default defineComponent({
           this.isFamilyFriendly = result.isFamilyFriendly
           this.isPostLiveDvr = !!result.isPostLiveDvr
           this.isUnlisted = !result.isListed
+          this.contentDisclosures = null
 
           this.captions = sortCaptions(result.captions.map(caption => {
             return {
@@ -988,6 +1088,8 @@ export default defineComponent({
             }
           }
           this.videoChapters = chapters
+          this.videoChaptersKind = 'chapters'
+          this.hlsAudioMetadata = []
 
           if (this.isLive || this.isPostLiveDvr) {
             // The live DASH manifest is currently unusable as it returns 403s after 1 minute of playback
@@ -1056,16 +1158,20 @@ export default defineComponent({
         })
         .catch(err => {
           console.error(err)
-          const errorMessage = this.$t('Invidious API Error (Click to copy)')
-          showToast(`${errorMessage}: ${err}`, 10000, () => {
-            copyToClipboard(err)
-          })
-          console.error(err)
           if (process.env.SUPPORTS_LOCAL_API && this.backendPreference === 'invidious' && this.backendFallback) {
-            showToast(this.$t('Falling back to Local API'))
+            const errorMessage = this.t('Invidious API Error (Click to copy)')
+            showToast(`${errorMessage}: ${err}`, 10000, () => {
+              copyToClipboard(err)
+            })
+            showToast(this.t('Falling back to Local API'))
             this.getVideoInformationLocal()
           } else {
             this.isLoading = false
+
+            if (!this.thumbnail) {
+              this.thumbnail = this.getUnavailableVideoThumbnail()
+            }
+            this.errorMessage = err.message || err.toString()
           }
         })
     },
@@ -1144,7 +1250,7 @@ export default defineComponent({
             copyToClipboard(err)
           })
           if (process.env.SUPPORTS_LOCAL_API && this.backendFallback) {
-            showToast(this.$t('Falling back to Local API'))
+            showToast(this.t('Falling back to Local API'))
             this.getVideoInformationLocal()
           } else {
             this.isLoading = false
@@ -1156,6 +1262,15 @@ export default defineComponent({
       const expireString = new URL(url).searchParams.get('expire')
 
       return new Date(parseInt(expireString) * 1000)
+    },
+
+    getUnavailableVideoThumbnail: function () {
+      const backgroundColor = window.getComputedStyle(document.body).backgroundColor
+      const isLightTheme = calculateColorLuminance(backgroundColor) === '#000000'
+
+      return isLightTheme
+        ? UNAVAILABLE_VIDEO_THUMBNAILS.light
+        : UNAVAILABLE_VIDEO_THUMBNAILS.dark
     },
 
     /**
@@ -1251,7 +1366,7 @@ export default defineComponent({
     handleWatchProgressManualSave() {
       // Should be called by manual action, settings should be checked in UI
       this._saveWatchProgress()
-      showToast(this.$t('Video.Watched Progress Saved'))
+      showToast(this.t('Video.Watched Progress Saved'))
     },
     handleWatchProgressAutoSave() {
       if (!this.rememberHistory || !this.autosaveWatchedProgress) { return }
@@ -1353,6 +1468,16 @@ export default defineComponent({
 
       // `playlistId` present
       if (this.selectedUserPlaylist != null) {
+        // If the page is accessed through navigation via router history, 'playlistId' is still specified
+        // but the video could have been removed from the playlist in the meantime
+        if (!this.selectedUserPlaylist.videos.some((video) => video.videoId === this.videoId)) {
+          this.playlistId = ''
+          this.playlistType = ''
+          this.playlistItemId = null
+          this.watchingPlaylist = false
+          return
+        }
+
         // If playlist ID matches a user playlist, it must be user playlist
         this.playlistType = 'user'
         this.watchingPlaylist = true
@@ -1408,7 +1533,7 @@ export default defineComponent({
       }
 
       if (this.manifestSrc === null) {
-        showToast(this.$t('Change Format.Dash formats are not available for this video'))
+        showToast(this.t('Change Format.Dash formats are not available for this video'))
         return
       }
 
@@ -1421,7 +1546,7 @@ export default defineComponent({
       }
 
       if (this.isLive || this.isPostLiveDvr || this.legacyFormats.length === 0) {
-        showToast(this.$t('Change Format.Legacy formats are not available for this video'))
+        showToast(this.t('Change Format.Legacy formats are not available for this video'))
         return
       }
 
@@ -1438,7 +1563,7 @@ export default defineComponent({
         // The WEB HLS manifests only contain combined audio and video files, so we can't do audio only
         // The IOS HLS manifests have audio-only streams
           this.manifestMimeType === MANIFEST_TYPE_HLS && !this.manifestSrc.includes('/demuxed/1'))) {
-        showToast(this.$t('Change Format.Audio formats are not available for this video'))
+        showToast(this.t('Change Format.Audio formats are not available for this video'))
         return
       }
 
@@ -1452,7 +1577,7 @@ export default defineComponent({
       }
 
       if (this.blockVideoAutoplay) {
-        showToast(this.$t('Autoplay Interruption Timer',
+        showToast(this.t('Autoplay Interruption Timer',
           this.defaultAutoplayInterruptionIntervalHours,
           {
             autoplayInterruptionIntervalHours: this.defaultAutoplayInterruptionIntervalHours
@@ -1488,7 +1613,7 @@ export default defineComponent({
             this.$router.push({
               path: `/watch/${nextVideoId}`
             })
-            showToast(this.$t('Playing Next Video'))
+            showToast(this.t('Playing Next Video'))
           }
         }
         this.playNextTimeout = null
@@ -1499,7 +1624,7 @@ export default defineComponent({
         showToast(
           ({ remainingMs }) => {
             const countDownTimeLeftInSecond = remainingMs / 1000
-            return this.$t('Playing Next Video Interval', { nextVideoInterval: countDownTimeLeftInSecond }, countDownTimeLeftInSecond)
+            return this.t('Playing Next Video Interval', { nextVideoInterval: countDownTimeLeftInSecond }, countDownTimeLeftInSecond)
           },
           // So that we don't see last countdown text like 0/N
           nextVideoInterval * 1000,
@@ -1517,7 +1642,7 @@ export default defineComponent({
         this.$router.push({
           path: `/watch/${this.nextRecommendedVideo.videoId}`
         })
-        showToast(this.$t('Playing Next Video'))
+        showToast(this.t('Playing Next Video'))
       }
     },
 
@@ -1532,15 +1657,12 @@ export default defineComponent({
       this.playNextTimeout = null
 
       if (!hideToast) {
-        showToast(this.$t('Canceled next video autoplay'))
+        showToast(this.t('Canceled next video autoplay'))
       }
     },
 
     handleRouteChange: function () {
       this.abortAutoplayCountdown(true)
-      this.videoChapters = []
-      this.videoChaptersKind = 'chapters'
-
       this.handleWatchProgressAutoSave()
     },
 
@@ -1593,6 +1715,10 @@ export default defineComponent({
         }
       }
 
+      this.handleActiveFormatUnavailable()
+    },
+
+    handleActiveFormatUnavailable: function() {
       if (this.isLive || this.isPostLiveDvr) {
         // live streams don't have legacy formats, so only switch between dash and audio
 
@@ -1688,6 +1814,7 @@ export default defineComponent({
           colorPrimaries: format.color_info?.primaries
         })),
         captions: this.captions,
+        chapters: this.videoChapters,
         storyboards
       }
 
@@ -1827,7 +1954,7 @@ export default defineComponent({
       let translationName, translationCode
       // otherwise just fallback to the FreeTube display language and hope that YouTube will be able to handle it
       if (!translationLanguage) {
-        translationName = this.$t('Locale Name')
+        translationName = this.t('Locale Name')
         translationCode = userLanguages.values().next().value
       } else {
         translationName = translationLanguage.language_name.text
@@ -1853,7 +1980,7 @@ export default defineComponent({
       url.searchParams.set('fmt', 'srt')
       url.searchParams.set('tlang', translationCode)
 
-      const label = this.$t('Video.Player.TranslatedCaptionTemplate', {
+      const label = this.t('Video.Player.TranslatedCaptionTemplate', {
         language: translationName,
         originalLanguage: trackToTranslate.name.text
       })
@@ -1899,9 +2026,10 @@ export default defineComponent({
       this.setAppTitle(this.videoTitle)
     },
 
-    isHiddenVideo: function (forbiddenTitles, channelsHidden, video) {
-      return channelsHidden.some(ch => ch.name === video.authorId) ||
-        channelsHidden.some(ch => ch.name === video.author) ||
+    isHiddenVideo: function (forbiddenTitles, channelsHiddenIdSet, video) {
+      return channelsHiddenIdSet.has(video.authorId) ||
+      (video.collaborators?.length > 0 && channelsHiddenIdSet.has(video.collaborators[0].id)) ||
+        channelsHiddenIdSet.has(video.author) ||
         forbiddenTitles.some((text) => video.title?.toLowerCase().includes(text)) ||
         forbiddenTitles.some((text) => video.author?.toLowerCase().includes(text))
     },
@@ -1942,9 +2070,7 @@ export default defineComponent({
       this.startNextVideoInPip = uiState.startNextVideoInPip
     },
 
-    async onPlayerReloadRequested() {
-      showToast('Reloading player according to SABR request')
-
+    async saveWatchProgressForReload() {
       const timestamp = this.getTimestamp()
       if (timestamp > 0) {
         // Reload at the middle should restart at current timestamp
@@ -1961,6 +2087,16 @@ export default defineComponent({
           }
         }
       }
+    },
+
+    onManualReloadRequested: throttle(async function () {
+      await this.saveWatchProgressForReload()
+      await this.reloadView()
+    }, 1000),
+
+    async onSabrReloadRequested() {
+      showToast('Reloading player according to SABR request')
+      await this.saveWatchProgressForReload()
       await this.reloadView()
     },
 

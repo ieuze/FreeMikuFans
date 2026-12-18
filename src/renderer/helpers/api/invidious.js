@@ -3,6 +3,7 @@ import { calculatePublishedDate, getRelativeTimeFromDate } from '../utils'
 import { isNullOrEmpty } from '../strings'
 import autolinker from 'autolinker'
 import { FormatUtils, Misc, Player } from 'youtubei.js'
+import { parseVideoClipsParams } from './shared'
 
 /** @typedef {{url: string, width: number, height: number}} InvidiousImageObject */
 /** @typedef {{quality: string, url: string, width: number, height: number}} InvidiousThumbnailObject */
@@ -123,7 +124,7 @@ export async function invidiousGetChannelId(url) {
  *  description: string,
  *  descriptionHtml: string,
  *  allowedRegions: string[],
- *  tabs: ('home' | 'videos' | 'shorts' | 'live' | 'podcasts' | 'releases' | 'courses' | 'playlists' | 'community')[],
+ *  tabs: ('home' | 'videos' | 'shorts' | 'live' | 'podcasts' | 'releases' | 'courses' | 'shows' | 'playlists' | 'community')[],
  *  latestVideos: InvidiousVideoType[],
  *  relatedChannels: InvidiousChannelObject[]
  * }>}
@@ -234,7 +235,12 @@ export async function getInvidiousChannelPlaylists(channelId, sortBy, continuati
  */
 export async function getInvidiousChannelReleases(channelId, continuation) {
   /** @type {{continuation: string?, playlists: InvidiousPlaylistObject[]}} */
-  return await getInvidiousChannelTab('releases', channelId, continuation)
+  const releases = await getInvidiousChannelTab('releases', channelId, continuation)
+
+  for (const releasePlaylist of releases.playlists) {
+    releasePlaylist.isAlbum = true
+  }
+  return releases
 }
 
 /**
@@ -243,7 +249,12 @@ export async function getInvidiousChannelReleases(channelId, continuation) {
  */
 export async function getInvidiousChannelPodcasts(channelId, continuation) {
   /** @type {{continuation: string?, playlists: InvidiousPlaylistObject[]}} */
-  return await getInvidiousChannelTab('podcasts', channelId, continuation)
+  const podcasts = await getInvidiousChannelTab('podcasts', channelId, continuation)
+
+  for (const podcastPlaylist of podcasts.playlists) {
+    podcastPlaylist.isPodcast = true
+  }
+  return podcasts
 }
 
 /**
@@ -252,7 +263,24 @@ export async function getInvidiousChannelPodcasts(channelId, continuation) {
  */
 export async function getInvidiousChannelCourses(channelId, continuation) {
   /** @type {{continuation: string?, playlists: InvidiousPlaylistObject[]}} */
-  return await getInvidiousChannelTab('courses', channelId, continuation)
+  const courses = await getInvidiousChannelTab('courses', channelId, continuation)
+  for (const coursePlaylist of courses.playlists) {
+    coursePlaylist.isCourse = true
+  }
+  return courses
+}
+
+/**
+ * @param {string} channelId
+ * @param {string | undefined | null} continuation
+ */
+export async function getInvidiousChannelShows(channelId, continuation) {
+  /** @type {{continuation: string?, playlists: InvidiousPlaylistObject[]}} */
+  const shows = await getInvidiousChannelTab('shows', channelId, continuation)
+  for (const showPlaylist of shows.playlists) {
+    showPlaylist.isShow = true
+  }
+  return shows
 }
 
 /**
@@ -284,18 +312,63 @@ export async function searchInvidiousChannel(channelId, query, page) {
 
 /**
  * @param {string} playlistId
+ * @param {number} index
  * @returns {Promise<{
- *  title: string,
- *  playlistId: string,
- *  author: string,
- *  authorId: string,
- *  authorThumbnails: InvidiousImageObject[],
- *  description: string,
- *  descriptionHtml: string,
- *  videoCount: number,
- *  viewCount: number,
- *  updated: number,
- *  videos: {
+ *  playlist: {
+ *    title: string,
+ *    playlistId: string,
+ *    author: string,
+ *    authorId: string,
+ *    authorThumbnails: InvidiousImageObject[],
+ *    description: string,
+ *    descriptionHtml: string,
+ *    videoCount: number,
+ *    viewCount: number,
+ *    updated: number,
+ *    videos: {
+ *      title: string,
+ *      videoId: string,
+ *      author: string,
+ *      authorId: string,
+ *      authorUrl: string,
+ *      videoThumbnails: InvidiousThumbnailObject[],
+ *      index: number,
+ *      lengthSeconds: number
+ *    }[]
+ *  },
+ *  nextIndex: number | -1
+ * }>}
+ */
+export async function invidiousGetPlaylistInfo(playlistId, index = 0) {
+  // The Invidious API offsets the index by 50 to apply a lookback window
+  // By increasing the index by 50, we skip those overlapping videos and avoid de-duplicating them from the response
+  // See: https://github.com/iv-org/invidious/blob/66fb829dbc0f96cbf4319798f3b9090bc88a7012/src/invidious/routes/api/v1/misc.cr#L67
+  const offsetIndex = index + 50
+  const playlist = await invidiousAPICall({
+    resource: 'playlists',
+    id: playlistId,
+    params: {
+      index: offsetIndex
+    }
+  })
+
+  let nextIndex = index + playlist.videos.length
+  // Invidious API can return less videos than 'videoCount'
+  if (playlist.videos.length === 0 || nextIndex >= playlist.videoCount) {
+    nextIndex = -1
+  }
+
+  playlist.videos = filterUnavailableInvidiousVideos(playlist.videos)
+  normalizeManyInvidiousVideosAttributes(playlist.videos)
+  setMultiplePublishedTimestamps(playlist.videos)
+
+  return { playlist, nextIndex }
+}
+
+/**
+ * @param {string} playlistId
+ * @param {number} index
+ * @returns {{
  *    title: string,
  *    videoId: string,
  *    author: string,
@@ -304,19 +377,19 @@ export async function searchInvidiousChannel(channelId, query, page) {
  *    videoThumbnails: InvidiousThumbnailObject[],
  *    index: number,
  *    lengthSeconds: number
- *  }[]
- * }>}
+ *  }[]}
  */
-export async function invidiousGetPlaylistInfo(playlistId) {
-  const playlist = await invidiousAPICall({
-    resource: 'playlists',
-    id: playlistId,
-  })
+export async function fetchAllInvidiousPlaylistVideos(playlistId, index = 0) {
+  let currentIndex = index
+  const videos = []
 
-  normalizeManyInvidiousVideosAttributes(playlist.videos)
-  setMultiplePublishedTimestamps(playlist.videos)
+  while (currentIndex !== -1) {
+    const { playlist, nextIndex } = await invidiousGetPlaylistInfo(playlistId, currentIndex)
+    videos.push(...playlist.videos)
+    currentIndex = nextIndex
+  }
 
-  return playlist
+  return videos
 }
 
 /**
@@ -429,26 +502,47 @@ export async function invidiousGetVideoInformation(videoId) {
  * The complete Triforce, or one or more components of the Triforce.
  * @typedef {object} InvidiousComment
  * @property {string} id
- * @property {string} authorLink
- * @property {string} authorThumb
+ * @property {'invidious'} dataType
  * @property {string} author
+ * @property {string} authorId
+ * @property {string} authorThumb
  * @property {number} likes
  * @property {string} text
- * @property {string} dataType
- * @property {boolean} isOwner
- * @property {boolean} isPinned
- * @property {number} numReplies
- * @property {boolean} hasReplyToken
- * @property {string} replyToken
- * @property {boolean} showReplies
- * @property {InvidiousComment[]} replies
+ * @property {string} time
  * @property {boolean} isHearted
  * @property {boolean} isMember
+ * @property {boolean} isOwner
+ * @property {boolean} isPinned
+ * @property {false} hasOwnerReplied
+ * @property {boolean} hasReplyToken
+ * @property {string} replyToken
+ * @property {0} replyLevel
  * @property {string} memberIconUrl
- * @property {string} time
+ * @property {number} numReplies
  */
-/** @typedef {{commentCount: number, videoId: string, continuation: string?, comments: InvidiousComment[]}} InvidiousCommentResponse */
-
+/**
+ * See: https://docs.invidious.io/api/#get-apiv1commentsid
+ * @typedef {{
+ *   commentCount: number,
+ *   videoId: string,
+ *   continuation: string?,
+ *   comments: {
+ *     authorId: string,
+ *     author: string,
+ *     authorThumbnail: string,
+ *     authorIsChannelOwner: boolean,
+ *     isSponsor: boolean,
+ *     sponsorIconUrl?: string,
+ *     likeCount: number,
+ *     creatorHeart?: object,
+ *     isPinned: boolean,
+ *     commentId: string,
+ *     contentHtml: string,
+ *     published: number,
+ *     replies?: {replyCount: number, continuation: string}
+ *   }[]
+ * }} InvidiousCommentResponse
+ */
 export async function invidiousGetComments({ id, nextPageToken = '', sortNewest = true }) {
   const payload = {
     resource: 'comments',
@@ -543,7 +637,7 @@ export async function getInvidiousSearchResults(query, page, searchSettings) {
     over_twenty_mins: 'long',
   }
 
-  /** @type {Promise<(InvidiousChannelObject | InvidiousPlaylistObject | InvidiousVideoType | InvidiousHashtagObject)[] | null>} */
+  /** @type {(InvidiousChannelObject | InvidiousPlaylistObject | InvidiousVideoType | InvidiousHashtagObject)[] | null} */
   let results = await invidiousAPICall({
     resource: 'search',
     id: '',
@@ -559,9 +653,14 @@ export async function getInvidiousSearchResults(query, page, searchSettings) {
   })
 
   if (!results) {
-    return null
+    return {
+      results: null,
+      validResultsCount: 0,
+      rawResultsCount: 0,
+    }
   }
 
+  const rawResultsCount = results.length
   results = results.filter((item) => {
     return item.type === 'video' || item.type === 'channel' || item.type === 'playlist' || item.type === 'hashtag'
   })
@@ -573,18 +672,20 @@ export async function getInvidiousSearchResults(query, page, searchSettings) {
     }
   })
 
-  return results
+  return {
+    results,
+    validResultsCount: results.length,
+    rawResultsCount,
+  }
 }
 
 /**
- * @param {string} url
+ * @param {string | undefined | null} url
  * @param {string?} currentInstance
- * @returns {string?}
+ * @returns {string}
  */
 export function youtubeImageUrlToInvidious(url, currentInstance = null) {
-  if (url == null) {
-    return null
-  }
+  if (!url) return ''
 
   if (currentInstance === null) {
     currentInstance = getCurrentInstanceUrl()
@@ -600,34 +701,35 @@ export function youtubeImageUrlToInvidious(url, currentInstance = null) {
 }
 
 /**
- * @param {string} url
+ * @param {string | undefined | null} url
  * @param {string?} currentInstance
  * @returns {string}
  */
 export function invidiousImageUrlToInvidious(url, currentInstance = null) {
-  return url.replaceAll('/ggpht/', `${currentInstance}/ggpht/`)
+  return url?.replaceAll('/ggpht/', `${currentInstance}/ggpht/`) ?? ''
 }
 
 /**
  * @param {InvidiousCommentResponse} response
+ * @returns {InvidiousComment[]}
  */
 function parseInvidiousCommentData(response) {
   return response.comments.map((comment) => {
     return {
       id: comment.commentId,
-      authorLink: comment.authorId,
-      authorThumb: youtubeImageUrlToInvidious(comment.authorThumbnails.at(-1).url),
+      dataType: 'invidious',
+      authorId: comment.authorId,
+      authorThumb: youtubeImageUrlToInvidious(comment.authorThumbnail),
       author: comment.author,
       likes: comment.likeCount,
       text: autolinker.link(invidiousImageUrlToInvidious(comment.contentHtml, getCurrentInstanceUrl())),
-      dataType: 'invidious',
       isOwner: comment.authorIsChannelOwner,
       isPinned: comment.isPinned,
       numReplies: comment.replies?.replyCount ?? 0,
+      hasOwnerReplied: false,
       hasReplyToken: !!comment.replies?.continuation,
       replyToken: comment.replies?.continuation ?? '',
-      showReplies: false,
-      replies: [],
+      replyLevel: 0,
       isHearted: comment.creatorHeart !== undefined,
       isMember: comment.isSponsor,
       memberIconUrl: youtubeImageUrlToInvidious(comment.sponsorIconUrl),
@@ -840,6 +942,27 @@ export async function getHashtagInvidious(hashtag, page = 1) {
   return response.results
 }
 
+export async function getClipInvidious(clipId) {
+  if (process.env.SUPPORTS_LOCAL_API) {
+    // reuse parsing from local api
+    const response = await resolveUrl('https://www.youtube.com/clip/' + clipId)
+    return parseVideoClipsParams(response.videoId, response.params)
+  }
+
+  // fallback to invidious clips api when local api isn't available (makes an expensive fetch video call)
+  const clipResponse = await invidiousAPICall({
+    resource: 'clips',
+    id: clipId,
+  })
+
+  return {
+    videoId: clipResponse.video.videoId,
+    startTime: clipResponse.startTime,
+    endTime: clipResponse.endTime,
+    clipTitle: clipResponse.clipTitle,
+  }
+}
+
 /**
  * Generates a DASH manifest locally from Invidious' adaptive formats and manifest,
  * doing so allows us to support multiple audio tracks, which Invidious doesn't support yet
@@ -950,6 +1073,17 @@ export function mapInvidiousLegacyFormat(format) {
     width: parseInt(stringWidth),
     url: format.url
   }
+}
+
+/**
+ * @param {{
+ *  title: string,
+ *  author: string,
+ *  authorId: string | null
+ * }[]} videos
+ */
+function filterUnavailableInvidiousVideos(videos) {
+  return videos.filter(video => video.title !== '' && video.author !== '' && video.authorId !== null)
 }
 
 /**

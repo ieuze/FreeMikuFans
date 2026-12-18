@@ -2,6 +2,7 @@
 <template>
   <div
     class="ft-input-component"
+    :data-settings-search-label="showLabel && label ? label : placeholder"
     :class="{
       search: isSearch,
       forceTextColor,
@@ -66,6 +67,8 @@
           enabled: inputDataPresent,
           withLabel: showLabel
         }"
+        :aria-label="actionButtonLabel"
+        :title="actionButtonLabel"
         @click="handleClick"
       >
         <FontAwesomeIcon
@@ -119,7 +122,7 @@
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { computed, reactive, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
-import { useI18n } from '../../composables/use-i18n-polyfill'
+import { useI18n } from 'vue-i18n'
 
 import FtTooltip from '../FtTooltip/FtTooltip.vue'
 
@@ -153,6 +156,10 @@ const props = defineProps({
   showActionButton: {
     type: Boolean,
     default: true
+  },
+  actionButtonLabel: {
+    type: String,
+    default: '',
   },
   forceActionButtonIconName: {
     type: Array,
@@ -196,7 +203,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['clear', 'click', 'input', 'remove'])
+const emit = defineEmits(['clear', 'click', 'input', 'remove', 'blur'])
 
 const id = useId()
 
@@ -325,6 +332,7 @@ async function handleActionIconChange() {
     switch (result.urlType) {
       case 'video':
       case 'playlist':
+      case 'show':
       case 'search':
       case 'channel':
       case 'hashtag':
@@ -333,6 +341,7 @@ async function handleActionIconChange() {
       case 'subscriptions':
       case 'history':
       case 'userplaylists':
+      case 'clip':
         isYoutubeLink = true
         break
 
@@ -372,7 +381,9 @@ function handleOptionClick(index) {
   }
 
   searchState.showOptions = false
+  searchState.isPointerInList = false
   inputData.value = visibleDataList.value[index]
+  searchState.keyboardSelectedOptionIndex = -1
   emit('input', inputData.value)
   handleClick()
 }
@@ -464,6 +475,7 @@ function handleInputBlur() {
   if (!searchState.isPointerInList) {
     searchState.showOptions = false
   }
+  emit('blur', inputData.value)
 }
 
 function handleFocus() {

@@ -41,25 +41,11 @@ export class ScreenshotButton extends shaka.ui.Element {
       events.dispatchEvent(new CustomEvent('takeScreenshot'))
     })
 
-    this.eventManager.listen(events, 'localeChanged', () => {
-      this.updateLocalisedStrings_()
-    })
-
-    if (this.isSubMenu) {
-      this.eventManager.listen(this.controls, 'submenuopen', () => {
-        this.updateVisibility_()
-      })
-
-      this.eventManager.listen(this.controls, 'submenuclose', () => {
-        this.updateVisibility_()
-      })
-    }
-
-    this.updateLocalisedStrings_()
+    this.updateLocalizedStrings()
   }
 
-  /** @private */
-  updateLocalisedStrings_() {
+  /** @override */
+  updateLocalizedStrings() {
     const label = addKeyboardShortcutToActionTitle(
       i18n.global.t('Video.Player.Take Screenshot'),
       KeyboardShortcuts.VIDEO_PLAYER.GENERAL.TAKE_SCREENSHOT
@@ -67,8 +53,8 @@ export class ScreenshotButton extends shaka.ui.Element {
     this.nameSpan_.textContent = this.button_.ariaLabel = label
   }
 
-  /** @private */
-  updateVisibility_() {
+  /** @override */
+  checkAvailability() {
     if (this.isSubMenuOpened) {
       this.button_.classList.add('shaka-hidden')
     } else {

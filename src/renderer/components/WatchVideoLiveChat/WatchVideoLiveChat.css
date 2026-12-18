@@ -34,7 +34,7 @@
   color: var(--tertiary-text-color);
   padding: 0;
   margin: 0;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 :deep(.liveChatEmoji) {
@@ -59,7 +59,7 @@
 .superChatComments {
   inline-size: 100%;
   block-size: 50px;
-  overflow-x: auto;
+  overflow-inline: auto;
   white-space: nowrap;
 }
 
@@ -180,7 +180,7 @@
 
 .liveChatComments {
   inline-size: 100%;
-  overflow-y: auto;
+  overflow-block: auto;
 }
 
 .chatContent {

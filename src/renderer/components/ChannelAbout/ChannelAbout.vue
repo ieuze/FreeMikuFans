@@ -13,42 +13,51 @@
       />
     </template>
     <template
+      v-if="externalLinks.length > 0"
+    >
+      <h2>{{ $t('Channel.About.Links') }}</h2>
+      <ul
+        class="aboutLinks"
+      >
+        <li
+          v-for="(link, index) in externalLinks"
+          :key="`${link.url}-${index}`"
+          class="aboutLink"
+        >
+          <img
+            v-if="link.iconUrl"
+            class="aboutLinkIcon"
+            :src="link.iconUrl"
+            alt=""
+            loading="lazy"
+          >
+          <div class="aboutLinkText">
+            <span
+              v-if="link.title"
+              class="aboutLinkTitle"
+              dir="auto"
+            >
+              {{ link.title }}
+            </span>
+            <a
+              class="aboutLinkDestination"
+              :href="link.url"
+              :title="link.url"
+              dir="auto"
+            >
+              {{ link.displayUrl }}
+            </a>
+          </div>
+        </li>
+      </ul>
+    </template>
+    <template
       v-if="joined || views !== null || videos !== null || location"
     >
       <h2>{{ $t('Channel.About.Details') }}</h2>
       <table
         class="aboutDetails"
       >
-        <tr
-          v-if="joined"
-        >
-          <th
-            scope="row"
-          >
-            {{ $t('Channel.About.Joined') }}
-          </th>
-          <td>{{ formattedJoined }}</td>
-        </tr>
-        <tr
-          v-if="views !== null"
-        >
-          <th
-            scope="row"
-          >
-            {{ $t('Video.Views') }}
-          </th>
-          <td>{{ formattedViews }}</td>
-        </tr>
-        <tr
-          v-if="videos !== null"
-        >
-          <th
-            scope="row"
-          >
-            {{ $t('Global.Videos') }}
-          </th>
-          <td>{{ formattedVideos }}</td>
-        </tr>
         <tr
           v-if="location"
         >
@@ -62,6 +71,36 @@
           >
             {{ location }}
           </td>
+        </tr>
+        <tr
+          v-if="joined"
+        >
+          <th
+            scope="row"
+          >
+            {{ $t('Channel.About.Joined') }}
+          </th>
+          <td>{{ formattedJoined }}</td>
+        </tr>
+        <tr
+          v-if="videos !== null"
+        >
+          <th
+            scope="row"
+          >
+            {{ $t('Global.Videos') }}
+          </th>
+          <td>{{ formattedVideos }}</td>
+        </tr>
+        <tr
+          v-if="views !== null"
+        >
+          <th
+            scope="row"
+          >
+            {{ $t('Video.Views') }}
+          </th>
+          <td>{{ formattedViews }}</td>
         </tr>
       </table>
     </template>
@@ -102,7 +141,7 @@
       v-if="!hideFeaturedChannels && relatedChannels.length > 0"
     >
       <h2>{{ $t("Channel.About.Featured Channels") }}</h2>
-      <FtFlexBox>
+      <FtFlexBox class="aboutFeaturedChannels">
         <FtChannelBubble
           v-for="channel in relatedChannels"
           :key="channel.id"
@@ -117,7 +156,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { useI18n } from '../../composables/use-i18n-polyfill'
+import { useI18n } from 'vue-i18n'
 
 import FtChannelBubble from '../../components/FtChannelBubble/FtChannelBubble.vue'
 import FtFlexBox from '../../components/ft-flex-box/ft-flex-box.vue'
@@ -125,7 +164,7 @@ import { vSaferHtml } from '../../directives/vSaferHtml.js'
 
 import store from '../../store/index'
 
-import { formatNumber } from '../../helpers/utils'
+import { formatNumber, getLocalesWithFallback } from '../../helpers/utils'
 
 const { locale } = useI18n()
 
@@ -149,6 +188,10 @@ const props = defineProps({
   location: {
     type: String,
     default: null
+  },
+  externalLinks: {
+    type: Array,
+    default: () => []
   },
   tags: {
     type: Array,
@@ -176,7 +219,8 @@ const searchSettings = computed(() => {
 })
 
 const formattedJoined = computed(() => {
-  return new Intl.DateTimeFormat([locale.value, 'en'], { dateStyle: 'long' }).format(props.joined)
+  const locales = getLocalesWithFallback(locale.value)
+  return new Intl.DateTimeFormat(locales, { dateStyle: 'long' }).format(props.joined)
 })
 
 const formattedViews = computed(() => formatNumber(props.views))

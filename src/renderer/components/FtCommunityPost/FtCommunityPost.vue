@@ -2,7 +2,6 @@
   <div
     class="ft-list-post ft-list-item outside"
     :appearance="appearance"
-    :class="{ list: listType === 'list', grid: listType === 'grid' }"
   >
     <div
       class="author-div"
@@ -11,7 +10,7 @@
         v-if="authorThumbnail"
       >
         <router-link
-          v-if="authorId"
+          v-if="enableChannelLinks && authorId"
           :to="`/channel/${authorId}`"
           tabindex="-1"
           aria-hidden="true"
@@ -34,7 +33,7 @@
         dir="auto"
       >
         <router-link
-          v-if="authorId"
+          v-if="authorId && enableChannelLinks"
           :to="`/channel/${authorId}`"
           class="authorNameLink"
         >
@@ -60,7 +59,7 @@
     <swiper-container
       v-if="postType === 'multiImage' && postContent.content.length > 0"
       ref="swiperContainerRef"
-      init="false"
+      :init="false"
       class="sliderContainer"
     >
       <swiper-slide
@@ -77,7 +76,7 @@
       </swiper-slide>
     </swiper-container>
     <div
-      v-if="postType === 'image' && postContent.content.length > 0"
+      v-else-if="postType === 'image' && postContent.content.length > 0"
     >
       <img
         :src="getBestQualityImage(postContent.content)"
@@ -86,12 +85,13 @@
       >
     </div>
     <div
-      v-if="postType === 'video'"
+      v-else-if="postType === 'video'"
     >
       <FtListVideo
         v-if="!hideVideo"
         :data="data.postContent.content"
         appearance=""
+        force-list-type="grid"
       />
       <p
         v-else
@@ -101,12 +101,12 @@
       </p>
     </div>
     <div
-      v-if="postType === 'poll' || postType === 'quiz'"
+      v-else-if="postType === 'poll' || postType === 'quiz'"
     >
       <FtCommunityPoll :data="postContent" />
     </div>
     <div
-      v-if="postType === 'playlist'"
+      v-else-if="postType === 'playlist'"
       class="playlistWrapper"
     >
       <FtListPlaylist
@@ -137,6 +137,7 @@
         :aria-label="$t('Channel.Posts.View Full Post')"
       >
         <span
+          v-if="!hideComments"
           class="commentCount"
           :title="$t('Global.Counts.Comment Count', {count: formattedCommentCount}, commentCount)"
           :aria-label="$t('Global.Counts.Comment Count', {count: formattedCommentCount}, commentCount)"
@@ -148,7 +149,7 @@
           /> {{ formattedCommentCount }}</span>
       </router-link>
       <span
-        v-else-if="commentCount != null"
+        v-else-if="commentCount != null && !hideComments"
         class="commentCount"
         :title="$t('Global.Counts.Comment Count', {count: formattedCommentCount}, commentCount)"
         :aria-label="$t('Global.Counts.Comment Count', {count: formattedCommentCount}, commentCount)"
@@ -171,10 +172,13 @@
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import autolinker from 'autolinker'
+import swiperA11yCssUrl from 'swiper/element/css/a11y'
+import swiperNavigationCssUrl from 'swiper/element/css/navigation'
+import swiperPaginationCssUrl from 'swiper/element/css/pagination'
 import { A11y, Navigation, Pagination } from 'swiper/modules'
 import { computed, onMounted, useTemplateRef } from 'vue'
 
-import FtListVideo from '../ft-list-video/ft-list-video.vue'
+import FtListVideo from '../FtListVideo/FtListVideo.vue'
 import FtListPlaylist from '../FtListPlaylist/FtListPlaylist.vue'
 import FtCommunityPoll from '../FtCommunityPoll/FtCommunityPoll.vue'
 import FtShareButton from '../FtShareButton/FtShareButton.vue'
@@ -183,9 +187,9 @@ import { vSaferHtml } from '../../directives/vSaferHtml.js'
 import store from '../../store/index'
 
 import {
-  createWebURL,
   formatNumber,
   getRelativeTimeFromDate,
+  isNumberRounded,
 } from '../../helpers/utils'
 import { youtubeImageUrlToInvidious } from '../../helpers/api/invidious'
 
@@ -208,11 +212,6 @@ const props = defineProps({
   },
 })
 
-/** @type {import('vue').ComputedRef<'grid' | 'list'>} */
-const listType = computed(() => {
-  return store.getters.getListType
-})
-
 /** @type {import('vue').ComputedRef<string[]>} */
 const forbiddenTitles = computed(() => {
   if (!props.hideForbiddenTitles) { return [] }
@@ -231,6 +230,11 @@ const backendPreference = computed(() => {
   return store.getters.getBackendPreference
 })
 
+/** @type {import('vue').ComputedRef<boolean>} */
+const hideComments = computed(() => {
+  return store.getters.getHideComments
+})
+
 let postType = ''
 let postText = ''
 let postId = ''
@@ -245,15 +249,13 @@ let commentCount = null
 parseCommunityData()
 
 const formattedCommentCount = computed(() => {
-  if (commentCount != null) {
-    return formatNumber(commentCount)
-  }
-
-  return ''
+  if (commentCount == null) return ''
+  if (props.singlePost) return formatNumber(commentCount)
+  return formatNumber(commentCount, isNumberRounded(commentCount) ? { notation: 'compact' } : undefined)
 })
 
 const formattedVoteCount = computed(() => {
-  return formatNumber(voteCount)
+  return formatNumber(voteCount, voteCount != null && isNumberRounded(voteCount) ? { notation: 'compact' } : undefined)
 })
 
 const publishedText = computed(() => {
@@ -318,9 +320,9 @@ if (postType === 'multiImage' && postContent.content.length > 0) {
       modules: [A11y, Navigation, Pagination],
 
       injectStylesUrls: [
-        // This file is created with the copy webpack plugin in the web and renderer webpack configs.
-        // If you add more modules, please remember to add their CSS files to the list in webpack config files.
-        createWebURL(`/swiper-${process.env.SWIPER_VERSION}.css`)
+        swiperA11yCssUrl,
+        swiperNavigationCssUrl,
+        swiperPaginationCssUrl
       ],
 
       a11y: true,
@@ -329,7 +331,9 @@ if (postType === 'multiImage' && postContent.content.length > 0) {
         enabled: true,
         clickable: true
       },
-      slidesPerView: 1
+      slidesPerView: 1,
+      // prevents slides from bleeding over due to rounding errors
+      spaceBetween: 10
     }
 
     Object.assign(swiperContainerRef.value, swiperOptions)
@@ -337,6 +341,8 @@ if (postType === 'multiImage' && postContent.content.length > 0) {
     swiperContainerRef.value.initialize()
   })
 }
+
+const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
 </script>
 
 <style scoped src="./FtCommunityPost.scss" lang="scss" />

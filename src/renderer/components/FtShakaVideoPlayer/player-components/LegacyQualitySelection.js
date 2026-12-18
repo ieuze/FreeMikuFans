@@ -31,14 +31,18 @@ export class LegacyQualitySelection extends shaka.ui.SettingsMenu {
 
     const sortedLegacyFormats = [...legacyFormats]
 
-    const isPortrait = legacyFormats[0].height > legacyFormats[0].width
-    sortedLegacyFormats.sort((a, b) => isPortrait ? b.width - a.width : b.height - a.height)
+    if (legacyFormats.length > 0) {
+      const isPortrait = legacyFormats[0].height > legacyFormats[0].width
+      sortedLegacyFormats.sort((a, b) => isPortrait ? b.width - a.width : b.height - a.height)
+    }
 
     /** @private */
     this.legacyFormats_ = sortedLegacyFormats
 
     for (const format of sortedLegacyFormats) {
       const button = document.createElement('button')
+      button.role = 'menuitemradio'
+      button.ariaChecked = 'false'
       button.classList.add('legacy-resolution')
 
       this.eventManager.listen(button, 'click', () => {
@@ -54,26 +58,21 @@ export class LegacyQualitySelection extends shaka.ui.SettingsMenu {
 
     // listeners
 
-    this.eventManager.listen(events, 'localeChanged', () => {
-      this.updateLocalisedStrings_()
-    })
-
     this.eventManager.listen(events, 'setLegacyFormat', (/** @type {CustomEvent} */ event) => {
       this.activeLegacyFormat_ = event.detail.format
       this.updateResolutionSelection_()
     })
 
-    if (this.isSubMenu) {
-      this.eventManager.listen(this.controls, 'submenuopen', () => {
-        this.button.classList.add('shaka-hidden')
-      })
-
-      this.eventManager.listen(this.controls, 'submenuclose', () => {
-        this.button.classList.remove('shaka-hidden')
-      })
-    }
-
     this.updateResolutionSelection_()
+  }
+
+  /** @overide */
+  checkAvailability() {
+    if (this.isSubMenuOpened) {
+      this.button.classList.add('shaka-hidden')
+    } else {
+      this.button.classList.remove('shaka-hidden')
+    }
   }
 
   /** @private */
@@ -89,7 +88,7 @@ export class LegacyQualitySelection extends shaka.ui.SettingsMenu {
       previousSpan.classList.remove('shaka-chosen-item')
 
       const button = previousSpan.parentElement
-      button.ariaSelected = 'false'
+      button.ariaChecked = 'false'
       this._checkmarkIcon.remove()
     }
 
@@ -100,7 +99,7 @@ export class LegacyQualitySelection extends shaka.ui.SettingsMenu {
     const button = this.menu.querySelectorAll('.legacy-resolution')[index]
     const span = button.querySelector('span')
 
-    button.ariaSelected = 'true'
+    button.ariaChecked = 'true'
 
     span.classList.add('shaka-chosen-item')
 
@@ -112,7 +111,7 @@ export class LegacyQualitySelection extends shaka.ui.SettingsMenu {
 
     button.focus()
 
-    this.updateLocalisedStrings_()
+    this.updateLocalizedStrings()
   }
 
   /** @private */
@@ -143,8 +142,8 @@ export class LegacyQualitySelection extends shaka.ui.SettingsMenu {
     }))
   }
 
-  /** @private */
-  updateLocalisedStrings_() {
+  /** @override */
+  updateLocalizedStrings() {
     const resolutionText = this.localization.resolve('RESOLUTION')
 
     this.button.ariaLabel = resolutionText

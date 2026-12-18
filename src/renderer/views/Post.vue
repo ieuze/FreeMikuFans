@@ -12,6 +12,7 @@
         />
       </FtCard>
       <CommentSection
+        v-if="!hideComments"
         :id="post.postId"
         :channel-name="post.author"
         :post-author-id="authorId"
@@ -28,7 +29,7 @@
 <script setup>
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useI18n } from '../composables/use-i18n-polyfill'
+import { useI18n } from 'vue-i18n'
 
 import FtCard from '../components/ft-card/ft-card.vue'
 import FtCommunityPost from '../components/FtCommunityPost/FtCommunityPost.vue'
@@ -59,6 +60,11 @@ const backendPreference = computed(() => {
 /** @type {import('vue').ComputedRef<boolean>} */
 const backendFallback = computed(() => {
   return store.getters.getBackendFallback
+})
+
+/** @type {import('vue').ComputedRef<boolean>} */
+const hideComments = computed(() => {
+  return store.getters.getHideComments
 })
 
 onMounted(async () => {

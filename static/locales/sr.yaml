@@ -50,6 +50,8 @@ Search Filters:
   Search Filters: 'Филтери претраге'
   Prioritize:
     Most Relevant: 'Најрелевантније'
+    Prioritize: Приоритет има
+    Popularity: Популарност
   Time:
     Time: 'Време'
     Any Time: 'Било које време'
@@ -106,6 +108,7 @@ Trending:
   Trending: 'У тренду'
   Gaming: Видео игре
   Trending Tabs: Картице у тренду
+  Sports: Спорт
 Most Popular: 'Најпопуларније'
 Playlists: 'Плејлисте'
 User Playlists:
@@ -374,8 +377,7 @@ Settings:
     Enable Theatre Mode by Default: 'Подразумевано омогући биоскопски режим'
     Default Volume: 'Подразумевана јачина звука'
     Default Playback Rate: 'Подразумевана брзина репродукције'
-    Default Video Format:
-      Default Video Format: 'Подразумевани формат видео снимка'
+    Default Media Format:
       Dash Formats: 'DASH формати'
       Legacy Formats: 'Застарели формати'
       Audio Formats: 'Аудио формати'
@@ -531,7 +533,6 @@ Settings:
     History File: Фајл историје
     Export Playlists: Извор плејлиста
     Import Playlists: Увоз плејлиста
-    All playlists has been successfully imported: Све плејлисте су успешно увезене
     Playlist insufficient data: Нема довољно података за плејлисту „{playlist}“, прескакање предмета
     Export Playlists For Older FreeTube Versions:
       Tooltip: "Ова опција извози видео снимке са свих плејлиста у једну плејлисту под називом „Омиљено“.\nКако да извезете и увезете видео снимке у плејлисте за старију верзију FreeTube-а:\n1. Извезите своје плејлисте са омогућеном овом опцијом.\n2. Избришите све своје постојеће плејлисте користећи опцију „Уклони све плејлисте“ у оквиру подешавања приватности.\n3. Покрените старију верзију FreeTube-а и увезите извезене плејлисте."
@@ -610,7 +611,6 @@ About:
   GitHub issues: 'Пријава проблема на GitHub-у'
   Please check for duplicates before posting: 'Проверите да ли има дупликата пре објављивања'
   Website: 'Веб-сајт'
-  Email: 'Имејл'
   Mastodon: 'Mastodon'
   Chat on Matrix: 'Ћаскање на Matrix-у'
   room rules: 'правила собе'
@@ -673,7 +673,6 @@ Channel:
   Your search results have returned 0 results: 'Резултати претраге су дали 0 резултата'
   Videos:
     Videos: 'Видео снимци'
-    This channel does not currently have any videos: 'Овај канал тренутно нема ниједан видео снимак'
     Sort Types:
       Newest: 'Најновије'
       Oldest: 'Најстарије'
@@ -861,7 +860,7 @@ Tooltips:
     Hide Videos, Playlists and Channels Containing Text: Унесите реч, део речи или фразу (не разликује велика и мала слова) да бисте сакрили све видео снимке и плејлисте чији их оригинални наслови садрже у целом FreeTube-у, искључујући само историју, ваше плејлисте и видео снимке унутар плејлиста.
     Hide Videos on Watch: Скрива гледане видео снимке са картица „Видео снимци“, „Shorts“ и „Уживо“ на страницама „Праћења“ и „Канал“. Ово не утиче на картицу „Почетна“ на страницама „Канал“
   Player Settings:
-    Default Video Format: Подесите формате који се користе приликом репродукције видеа. DASH формати могу да репродукују бољи квалитет. Застарели формати су ограничени на највише 360p, али користе мањи пропусни опсег. Звучни формати су само звучни стримови.
+    Default Media Format: Подесите формате који се користе приликом репродукције видеа. DASH формати могу да репродукују бољи квалитет. Застарели формати су ограничени на највише 360p, али користе мањи пропусни опсег. Звучни формати су само звучни стримови.
     Proxy Videos Through Invidious: Повезаће се сa Invidious-ом ради приказивања видео снимака уместо директног повезивања са YouTube-ом.
     Scroll Playback Rate Over Video Player: Док је курсор изнад видео снимка, притисните и држите тастер „Control“ (тастер „Command“ на Mac-у) и померајте точкић миша унапред или уназад да бисте контролисали брзину репродукције. Притисните и држите тастер „Control“ (тастер „Command„ на Mac-у) и кликните левим тастером миша да бисте се брзо вратили на подразумевану брзину репродукције (1x, осим ако није промењено у подешавањима).
     Skip by Scrolling Over Video Player: Користите точкић миша да бисте прескакали кроз видео снимак, MPV стил.
@@ -906,7 +905,6 @@ Comments:
   Click to View Comments: Кликни да видиш коментаре
   Top comments: Топ коментари
   Subscribed: Пратите
-  Getting comment replies, please wait: Набављање одговора на коментаре, сачекајте
   Load More Comments: Учитај више коментара
   Hide Comments: Сакриј коментаре
   Show More Replies: Прикажи више одговора
@@ -918,6 +916,7 @@ Comments:
   There are no more comments for this video: Нема више коментара за овај видео снимак
   Newest first: Најновије прво
   There are no comments available for this post: Нема доступних коментара за ову објаву
+  Hide Replies: Сакриј одговор | Сакриј одговоре
 Share:
   Invidious Embed URL copied to clipboard: Invidious уграђени URL је копиран у привремену меморију
   Share Channel: Дели канал

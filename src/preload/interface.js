@@ -9,17 +9,6 @@ ipcRenderer.on(IpcChannels.NATIVE_THEME_UPDATE, (_, shouldUseDarkColors) => {
   document.body.dataset.systemTheme = shouldUseDarkColors ? 'dark' : 'light'
 })
 
-// Force update the window title whenever the page title changes
-// as Electron doesn't do it when the back button is pressed, probably a bug.
-// It doesn't even fire the `page-title-updated` in the main process.
-
-const titleMutationObserver = new MutationObserver((mutations) => {
-  ipcRenderer.send(IpcChannels.SET_WINDOW_TITLE, mutations[0].addedNodes[0].textContent)
-})
-document.addEventListener('DOMContentLoaded', () => {
-  titleMutationObserver.observe(document.querySelector('title'), { childList: true })
-}, { once: true })
-
 let currentUpdateSearchInputTextListener
 
 export default {
@@ -28,6 +17,13 @@ export default {
    */
   getSystemLocale: () => {
     return ipcRenderer.invoke(IpcChannels.GET_SYSTEM_LOCALE)
+  },
+
+  /**
+   * @returns {Promise<boolean>}
+   */
+  isWaylandPlatform: () => {
+    return ipcRenderer.invoke(IpcChannels.IS_WAYLAND_PLATFORM)
   },
 
   /**
@@ -77,8 +73,19 @@ export default {
     return ipcRenderer.invoke(IpcChannels.GET_REPLACE_HTTP_CACHE)
   },
 
+  /**
+   * @returns {Promise<boolean>}
+   */
+  getDisableHardwareAcceleration: () => {
+    return ipcRenderer.invoke(IpcChannels.GET_DISABLE_HARDWARE_ACCELERATION)
+  },
+
   toggleReplaceHttpCache: () => {
     ipcRenderer.send(IpcChannels.TOGGLE_REPLACE_HTTP_CACHE)
+  },
+
+  toggleDisableHardwareAcceleration: () => {
+    ipcRenderer.send(IpcChannels.TOGGLE_DISABLE_HARDWARE_ACCELERATION)
   },
 
   // Allows programmatic toggling of picture-in-picture mode without accompanying user interaction.
@@ -112,10 +119,12 @@ export default {
   /**
    * @param {string} videoId
    * @param {string} context
+   * @param {string} initialAttestationData
+   * @param {string} ytConfig
    * @returns {Promise<string>}
    */
-  generatePoToken: (videoId, context) => {
-    return ipcRenderer.invoke(IpcChannels.GENERATE_PO_TOKEN, videoId, context)
+  generatePoToken: (videoId, context, initialAttestationData, ytConfig) => {
+    return ipcRenderer.invoke(IpcChannels.GENERATE_PO_TOKEN, videoId, context, initialAttestationData, ytConfig)
   },
 
   chooseDefaultFolder: () => {

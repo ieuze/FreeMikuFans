@@ -1,5 +1,6 @@
 .shelfContainer {
-  max-inline-size: 85vw;
+  margin-block-start: 0.5em;
+  max-inline-size: 85vi;
 }
 
 .shelfTitle {

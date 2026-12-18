@@ -2,7 +2,7 @@ import {
   app, BrowserWindow, dialog, Menu, ipcMain,
   powerSaveBlocker, screen, session, shell,
   nativeTheme, net, protocol, clipboard,
-  Tray
+  Tray, ClipboardItem,
 } from 'electron'
 import path from 'path'
 import cp from 'child_process'
@@ -14,6 +14,9 @@ import {
   ABOUT_BITCOIN_ADDRESS,
   KeyboardShortcuts,
   SEARCH_CHAR_LIMIT,
+  LIGHT_BASE_THEMES,
+  DARK_BASE_THEMES,
+  UI_SCALE,
 } from '../constants'
 import * as baseHandlers from '../datastores/handlers/base'
 import { extractExpiryTimestamp, ImageCache } from './ImageCache'
@@ -85,7 +88,7 @@ function runApp() {
       : []),
   ])
 
-  const ROOT_APP_URL = process.env.NODE_ENV === 'development' ? 'http://localhost:9080' : 'app://bundle/index.html'
+  const ROOT_APP_URL = process.env.NODE_ENV === 'development' ? 'http://localhost:9080/index.html' : 'app://bundle/index.html'
 
   let backendPreference = 'local'
   let backendFallback = true
@@ -136,12 +139,17 @@ function runApp() {
         }
       }
 
-      const copy = (url) => {
+      const copy = async (url) => {
         if (parameters.linkText) {
-          clipboard.write({
-            bookmark: parameters.linkText,
-            text: url
-          })
+          await clipboard.write([
+            new ClipboardItem({
+              'text/plain': url,
+              'electron application/bookmark': {
+                title: parameters.linkText,
+                url,
+              },
+            })
+          ])
         } else {
           clipboard.writeText(url)
         }
@@ -221,22 +229,22 @@ function runApp() {
         {
           label: 'Copy Lin&k',
           visible: visible && !isInAppUrl,
-          click: () => {
-            copy(parameters.linkURL)
+          click: async () => {
+            await copy(parameters.linkURL)
           }
         },
         {
           label: 'Copy YouTube Link',
           visible: visible && isInAppUrl,
-          click: () => {
-            copy(transformURL(true))
+          click: async () => {
+            await copy(transformURL(true))
           }
         },
         {
           label: 'Copy Invidious Link',
           visible: visible && isInAppUrl && (backendPreference === 'invidious' || backendFallback),
-          click: () => {
-            copy(transformURL(false))
+          click: async () => {
+            await copy(transformURL(false))
           }
         },
         // Only show search in new window for
@@ -290,6 +298,7 @@ function runApp() {
   let trayOnMinimize = false
   let trayWindows = []
   const trayMaximizedWindows = {}
+  const isTrayOnMinimizeSupported = process.platform !== 'darwin' && (process.platform !== 'linux' || app.commandLine.getSwitchValue('ozone-platform') !== 'wayland')
 
   const userDataPath = app.getPath('userData')
 
@@ -303,6 +312,12 @@ function runApp() {
     // we've got a custom image cache to make up for disabling the http cache
     // experimental as it increases RAM use in favour of reduced disk use
     app.commandLine.appendSwitch('disable-http-cache')
+  }
+
+  const DISABLE_HARDWARE_ACCELERATION_PATH = `${userDataPath}/experiment-disable-hardware-acceleration`
+  const disableHardwareAcceleration = existsSync(DISABLE_HARDWARE_ACCELERATION_PATH)
+  if (disableHardwareAcceleration) {
+    app.commandLine.appendSwitch('disable-gpu')
   }
 
   const PLAYER_CACHE_PATH = `${userDataPath}/player_cache`
@@ -346,7 +361,7 @@ function runApp() {
         if (!openDeepLinksInNewWindow) {
           // Just focus the main window (instead of starting a new instance)
           if (mainWindow.isMinimized()) {
-            if (process.platform !== 'darwin' && trayOnMinimize) {
+            if (isTrayOnMinimizeSupported && trayOnMinimize) {
               trayClick(mainWindow)
             } else {
               mainWindow.restore()
@@ -484,6 +499,14 @@ function runApp() {
       callback(details.isDirectory ? 'deny' : 'allow')
     })
 
+    session.defaultSession.registerPreloadScript({
+      type: 'frame',
+      matches: [ROOT_APP_URL],
+      filePath: process.env.NODE_ENV === 'development'
+        ? path.resolve(__dirname, '../../dist/preload.js')
+        : path.resolve(__dirname, 'preload.js')
+    })
+
     let docArray
     try {
       docArray = await baseHandlers.settings._findAppReadyRelatedSettings()
@@ -524,7 +547,7 @@ function runApp() {
             backendPreference = doc.value
             break
           case 'hideToTrayOnMinimize':
-            if (process.platform !== 'darwin') {
+            if (isTrayOnMinimizeSupported) {
               trayOnMinimize = doc.value
             }
             break
@@ -548,7 +571,7 @@ function runApp() {
 
     const fixedUserAgent = session.defaultSession.getUserAgent()
       .split(' ')
-      .filter(part => !part.includes('Electron') && !part.includes(packageDetails.productName))
+      .filter(part => !part.includes(packageDetails.productName))
       .join(' ')
     session.defaultSession.setUserAgent(fixedUserAgent)
 
@@ -589,6 +612,24 @@ function runApp() {
         requestHeaders['Sec-Fetch-Site'] = 'same-origin'
         requestHeaders['Sec-Fetch-Mode'] = 'same-origin'
         requestHeaders['X-Youtube-Bootstrap-Logged-In'] = 'false'
+      } else if (
+        url.startsWith('https://www.youtube.com/watch') ||
+        (urlObj.origin === 'www.youtube.com' && urlObj.pathname === '/')
+      ) {
+        delete requestHeaders.Referer
+        delete requestHeaders.Origin
+        requestHeaders['Sec-Fetch-Dest'] = 'document'
+        requestHeaders['Sec-Fetch-Mode'] = 'navigate'
+        requestHeaders['Sec-Fetch-Site'] = 'none'
+        requestHeaders['Sec-Fetch-User'] = '?1'
+
+        if (requestHeaders['X-Cookie']) {
+          requestHeaders.Cookie = requestHeaders.Cookie
+            ? requestHeaders.Cookie + ';' + requestHeaders['X-Cookie']
+            : requestHeaders['X-Cookie']
+
+          delete requestHeaders['X-Cookie']
+        }
       } else if (url === 'https://www.youtube.com/sw.js_data' || url.startsWith('https://www.youtube.com/api/timedtext')) {
         requestHeaders.Referer = 'https://www.youtube.com/sw.js'
         requestHeaders['Sec-Fetch-Site'] = 'same-origin'
@@ -626,17 +667,30 @@ function runApp() {
         }
       }
 
+      // eslint-disable-next-line n/no-callback-literal
       callback({ requestHeaders })
     })
 
     // when we create a real session on the watch page, youtube returns tracking cookies, which we definitely don't want
-    const trackingCookieRequestFilter = { urls: ['https://www.youtube.com/sw.js_data', 'https://www.youtube.com/iframe_api'] }
+    const trackingCookieRequestFilter = {
+      urls: [
+        'https://www.youtube.com/sw.js_data',
+        'https://www.youtube.com/iframe_api',
+        'https://www.youtube.com/watch?*',
+        'https://www.youtube.com/',
+      ]
+    }
 
     session.defaultSession.webRequest.onHeadersReceived(trackingCookieRequestFilter, ({ responseHeaders }, callback) => {
       if (responseHeaders) {
         delete responseHeaders['set-cookie']
+        delete responseHeaders['content-security-policy']
+        delete responseHeaders['cross-origin-opener-policy']
+        delete responseHeaders['report-to']
+        delete responseHeaders['reporting-endpoints']
       }
 
+      // eslint-disable-next-line n/no-callback-literal
       callback({ responseHeaders })
     })
 
@@ -679,11 +733,11 @@ function runApp() {
 
           // Electron doesn't allow certain headers to be set:
           // https://www.electronjs.org/docs/latest/api/client-request#requestsetheadername-value
-          // also blacklist Origin and Referrer as we don't want to let YouTube know about them
-          const blacklistedHeaders = ['content-length', 'host', 'trailer', 'te', 'upgrade', 'cookie2', 'keep-alive', 'transfer-encoding', 'origin', 'referrer']
+          // also denylist Origin and Referrer as we don't want to let YouTube know about them
+          const denylistedHeaders = ['content-length', 'host', 'trailer', 'te', 'upgrade', 'cookie2', 'keep-alive', 'transfer-encoding', 'origin', 'referrer']
 
           for (const header of Object.keys(request.headers)) {
-            if (!blacklistedHeaders.includes(header.toLowerCase())) {
+            if (!denylistedHeaders.includes(header.toLowerCase())) {
               newRequest.setHeader(header, request.headers[header])
             }
           }
@@ -732,6 +786,7 @@ function runApp() {
           redirectURL += `#${details.webContents.id}`
         }
 
+        // eslint-disable-next-line n/no-callback-literal
         callback({
           redirectURL
         })
@@ -739,6 +794,14 @@ function runApp() {
 
       // --- end of `if experimentsDisableDiskCache` ---
     }
+
+    try {
+      const baseTheme = await baseHandlers.settings._findOne('baseTheme')
+
+      if (baseTheme?.value) {
+        updateThemeSource(baseTheme.value)
+      }
+    } catch {}
 
     await createWindow()
 
@@ -978,7 +1041,6 @@ function runApp() {
       // It will be shown later when ready via `ready-to-show` event
       show: showWindowNow,
       backgroundColor: windowBackground,
-      darkTheme: nativeTheme.shouldUseDarkColors,
       icon: process.env.NODE_ENV === 'development'
         ? path.join(__dirname, '../../_icons/iconColor.png')
         : path.join(__dirname, '../_icons/iconColor.png'),
@@ -987,9 +1049,6 @@ function runApp() {
       webPreferences: {
         webSecurity: false,
         backgroundThrottling: false,
-        preload: process.env.NODE_ENV === 'development'
-          ? path.resolve(__dirname, '../../dist/preload.js')
-          : path.resolve(__dirname, 'preload.js')
       },
       minWidth: 340,
       minHeight: 380,
@@ -1041,7 +1100,7 @@ function runApp() {
 
     // endregion Ensure child windows use same options since electron 14
 
-    if (process.platform !== 'darwin') {
+    if (isTrayOnMinimizeSupported) {
       function manageTray(window, removeWindow = false) {
         if (tray) {
           if (!removeWindow) {
@@ -1073,16 +1132,7 @@ function runApp() {
 
       newWindow.on('minimize', () => {
         if (trayOnMinimize) {
-          // Workaround for https://github.com/electron/electron/issues/49253
-          if (process.platform === 'linux') {
-            setTimeout(() => {
-              newWindow.restore()
-              newWindow.hide()
-            }, 100)
-          } else {
-            newWindow.hide()
-          }
-
+          newWindow.hide()
           manageTray(newWindow)
 
           if (newWindow === mainWindow) {
@@ -1153,7 +1203,7 @@ function runApp() {
         return
       }
 
-      if (process.platform !== 'darwin' && trayOnMinimize && trayWindows.length > 0) {
+      if (isTrayOnMinimizeSupported && trayOnMinimize && trayWindows.length > 0) {
         trayClick(newWindow)
       } else {
         newWindow.show()
@@ -1226,12 +1276,6 @@ function runApp() {
     }
   })
 
-  ipcMain.on(IpcChannels.SET_WINDOW_TITLE, (event, title) => {
-    if (isFreeTubeUrl(event.senderFrame.url) && typeof title === 'string') {
-      BrowserWindow.fromWebContents(event.sender)?.setTitle(title)
-    }
-  })
-
   function relaunch() {
     if (process.env.NODE_ENV === 'development') {
       app.exit(parseInt(process.env.FREETUBE_RELAUNCH_EXIT_CODE))
@@ -1279,9 +1323,9 @@ function runApp() {
     })
   })
 
-  ipcMain.handle(IpcChannels.GENERATE_PO_TOKEN, (event, videoId, context) => {
+  ipcMain.handle(IpcChannels.GENERATE_PO_TOKEN, (event, videoId, context, initialAttestationData, ytConfig) => {
     if (isFreeTubeUrl(event.senderFrame.url)) {
-      return generatePoToken(videoId, context, proxyUrl)
+      return generatePoToken(videoId, context, initialAttestationData, ytConfig, proxyUrl)
     }
   })
 
@@ -1352,6 +1396,12 @@ function runApp() {
     if (isFreeTubeUrl(event.senderFrame.url)) {
       // we should switch to getPreferredSystemLanguages at some point and iterate through until we find a supported locale
       return app.getSystemLocale()
+    }
+  })
+
+  ipcMain.handle(IpcChannels.IS_WAYLAND_PLATFORM, (event) => {
+    if (isFreeTubeUrl(event.senderFrame.url)) {
+      return app.commandLine.getSwitchValue('ozone-platform') === 'wayland'
     }
   })
 
@@ -1448,7 +1498,8 @@ function runApp() {
     const filePath = path.resolve(directory, filename)
 
     // Ensure that we are only writing inside of the expected directory
-    if (path.dirname(filePath) !== directory) {
+    // 'path.dirname' does not return trailing slash, remove it from 'directory' path to ensure consistent comparison
+    if (path.dirname(filePath) !== directory.replace(/\/$/, '')) {
       throw new Error('Invalid save location')
     }
 
@@ -1563,6 +1614,28 @@ function runApp() {
     relaunch()
   })
 
+  ipcMain.handle(IpcChannels.GET_DISABLE_HARDWARE_ACCELERATION, (event) => {
+    if (isFreeTubeUrl(event.senderFrame.url)) {
+      return disableHardwareAcceleration
+    }
+  })
+
+  ipcMain.once(IpcChannels.TOGGLE_DISABLE_HARDWARE_ACCELERATION, async (event) => {
+    if (!isFreeTubeUrl(event.senderFrame.url)) {
+      return
+    }
+
+    if (disableHardwareAcceleration) {
+      await asyncFs.rm(DISABLE_HARDWARE_ACCELERATION_PATH)
+    } else {
+      // create an empty file
+      const handle = await asyncFs.open(DISABLE_HARDWARE_ACCELERATION_PATH, 'w')
+      await handle.close()
+    }
+
+    relaunch()
+  })
+
   function playerCachePathForKey(key) {
     // Remove path separators and period characters,
     // to prevent any files outside of the player_cache directory,
@@ -1621,6 +1694,14 @@ function runApp() {
     }
   })
 
+  function updateThemeSource(baseTheme) {
+    nativeTheme.themeSource = LIGHT_BASE_THEMES.includes(baseTheme)
+      ? 'light'
+      : (DARK_BASE_THEMES.includes(baseTheme)
+          ? 'dark'
+          : 'system')
+  }
+
   // ************************************************* //
   // DB related IPC calls
   // *********** //
@@ -1665,10 +1746,13 @@ function runApp() {
               await setMenu()
               break
             case 'hideToTrayOnMinimize':
-              if (process.platform !== 'darwin') {
+              if (isTrayOnMinimizeSupported) {
                 trayOnMinimize = data.value
                 if (!trayOnMinimize) { showHiddenWindows() }
               }
+              break
+            case 'baseTheme':
+              updateThemeSource(data.value)
               break
 
             default:
@@ -1731,6 +1815,24 @@ function runApp() {
             IpcChannels.SYNC_HISTORY,
             event,
             { event: SyncEvents.HISTORY.UPDATE_PLAYLIST, data }
+          )
+          return null
+
+        case DBActions.HISTORY.UNSET_PLAYLIST_FOR_VIDEOS:
+          await baseHandlers.history.unsetLastViewedPlaylistForVideos(data.videoIds, data.lastViewedPlaylistId)
+          syncOtherWindows(
+            IpcChannels.SYNC_HISTORY,
+            event,
+            { event: SyncEvents.HISTORY.UNSET_PLAYLIST_FOR_VIDEOS, data }
+          )
+          return null
+
+        case DBActions.HISTORY.UNSET_PLAYLISTS:
+          await baseHandlers.history.unsetLastViewedPlaylists(data)
+          syncOtherWindows(
+            IpcChannels.SYNC_HISTORY,
+            event,
+            { event: SyncEvents.HISTORY.UNSET_PLAYLISTS, data }
           )
           return null
 
@@ -2085,12 +2187,10 @@ function runApp() {
   // *********** //
 
   function syncOtherWindows(channel, event, payload) {
-    const otherWindows = BrowserWindow.getAllWindows().filter((window) => {
-      return window.webContents.id !== event.sender.id && isFreeTubeUrl(window.webContents.getURL())
-    })
-
-    for (const window of otherWindows) {
-      window.webContents.send(channel, payload)
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.webContents.id !== event.sender.id && isFreeTubeUrl(window.webContents.getURL())) {
+        window.webContents.send(channel, payload)
+      }
     }
   }
 
@@ -2123,7 +2223,7 @@ function runApp() {
     })
   }
 
-  if (process.platform !== 'darwin') {
+  if (isTrayOnMinimizeSupported) {
     app.on('before-quit', () => {
       if (tray) { tray.destroy() }
     })
@@ -2274,6 +2374,47 @@ function runApp() {
     browserWindow.webContents.send(IpcChannels.CHANGE_VIEW, path)
   }
 
+  async function handleZoom(browserWindow, action) {
+    if (browserWindow == null || !isFreeTubeUrl(browserWindow.webContents.getURL())) {
+      return
+    }
+
+    const currentPercent = Math.round(browserWindow.webContents.getZoomFactor() * 100)
+
+    let percent
+    switch (action) {
+      case 'in':
+        percent = Math.min(UI_SCALE.MAX, currentPercent + UI_SCALE.STEP)
+        break
+      case 'out':
+        percent = Math.max(UI_SCALE.MIN, currentPercent - UI_SCALE.STEP)
+        break
+      case 'reset':
+        percent = 100
+        break
+      default:
+        return
+    }
+
+    const settingId = 'uiScale'
+
+    await baseHandlers.settings.upsert(settingId, percent)
+
+    const syncPayload = {
+      event: SyncEvents.GENERAL.UPSERT,
+      data: {
+        _id: settingId,
+        value: percent
+      }
+    }
+
+    BrowserWindow.getAllWindows().forEach((window) => {
+      if (isFreeTubeUrl(window.webContents.getURL())) {
+        window.webContents.send(IpcChannels.SYNC_SETTINGS, syncPayload)
+      }
+    })
+  }
+
   async function setMenu() {
     const sidenavSettings = baseHandlers.settings._findSidenavSettings()
     const hideTrendingVideos = (await sidenavSettings.hideTrendingVideos)?.value
@@ -2378,13 +2519,59 @@ function runApp() {
             }
           },
           { type: 'separator' },
-          { role: 'resetzoom' },
-          { role: 'resetzoom', accelerator: 'CmdOrCtrl+num0', visible: false },
-          { role: 'zoomin', accelerator: 'CmdOrCtrl+Plus' },
-          { role: 'zoomin', accelerator: 'CmdOrCtrl+=', visible: false },
-          { role: 'zoomin', accelerator: 'CmdOrCtrl+numadd', visible: false },
-          { role: 'zoomout' },
-          { role: 'zoomout', accelerator: 'CmdOrCtrl+numsub', visible: false },
+          {
+            label: 'Reset Zoom',
+            accelerator: 'CmdOrCtrl+0',
+            click: async (_menuItem, browserWindow, _event) => {
+              await handleZoom(browserWindow, 'reset')
+            }
+          },
+          {
+            label: 'Reset Zoom',
+            accelerator: 'CmdOrCtrl+num0',
+            visible: false,
+            click: async (_menuItem, browserWindow, _event) => {
+              await handleZoom(browserWindow, 'reset')
+            }
+          },
+          {
+            label: 'Zoom In',
+            accelerator: 'CmdOrCtrl+Plus',
+            click: async (_menuItem, browserWindow, _event) => {
+              await handleZoom(browserWindow, 'in')
+            }
+          },
+          {
+            label: 'Zoom In',
+            accelerator: 'CmdOrCtrl+=',
+            visible: false,
+            click: async (_menuItem, browserWindow, _event) => {
+              await handleZoom(browserWindow, 'in')
+            }
+          },
+          {
+            label: 'Zoom In',
+            accelerator: 'CmdOrCtrl+numadd',
+            visible: false,
+            click: async (_menuItem, browserWindow, _event) => {
+              await handleZoom(browserWindow, 'in')
+            }
+          },
+          {
+            label: 'Zoom Out',
+            accelerator: 'CmdOrCtrl+-',
+            click: async (_menuItem, browserWindow, _event) => {
+              await handleZoom(browserWindow, 'out')
+            }
+          },
+          {
+            label: 'Zoom Out',
+            accelerator: 'CmdOrCtrl+numsub',
+            visible: false,
+            click: async (_menuItem, browserWindow, _event) => {
+              await handleZoom(browserWindow, 'out')
+            }
+          },
           { type: 'separator' },
           { role: 'togglefullscreen' },
           { type: 'separator' },

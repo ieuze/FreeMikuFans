@@ -6,11 +6,10 @@ import { PlayerIcons } from '../../../../constants'
 
 export class AudioTrackSelection extends shaka.ui.SettingsMenu {
   /**
-   * @param {EventTarget} events
    * @param {!HTMLElement} parent
    * @param {!shaka.ui.Controls} controls
    */
-  constructor(events, parent, controls) {
+  constructor(parent, controls) {
     super(parent, controls, PlayerIcons.RECORD_VOICE_OVER_FILLED)
 
     this.button.classList.add('audio-track-button', 'shaka-tooltip-status')
@@ -23,10 +22,6 @@ export class AudioTrackSelection extends shaka.ui.SettingsMenu {
 
     /** @private */
     this._checkmarkIcon = checkmarkIcon
-
-    this.eventManager.listen(events, 'localeChanged', () => {
-      this.updateLocalisedStrings_()
-    })
 
     this.eventManager.listen(this.player, 'loading', () => {
       this.updateAudioTracks_()
@@ -44,18 +39,13 @@ export class AudioTrackSelection extends shaka.ui.SettingsMenu {
       this.updateAudioTracks_()
     })
 
-    if (this.isSubMenu) {
-      this.eventManager.listen(this.controls, 'submenuopen', () => {
-        this.updateAudioTracks_()
-      })
+    this.updateLocalizedStrings()
 
-      this.eventManager.listen(this.controls, 'submenuclose', () => {
-        this.updateAudioTracks_()
-      })
-    }
+    this.updateAudioTracks_()
+  }
 
-    this.updateLocalisedStrings_()
-
+  /** @override */
+  checkAvailability() {
     this.updateAudioTracks_()
   }
 
@@ -79,6 +69,7 @@ export class AudioTrackSelection extends shaka.ui.SettingsMenu {
 
     for (const track of tracks) {
       const button = document.createElement('button')
+      button.role = 'menuitemradio'
       button.addEventListener('click', () => {
         this.onAudioTrackSelected_(track)
       })
@@ -92,8 +83,10 @@ export class AudioTrackSelection extends shaka.ui.SettingsMenu {
         button.appendChild(this._checkmarkIcon)
 
         span.classList.add('shaka-chosen-item')
-        button.ariaSelected = 'true'
+        button.ariaChecked = 'true'
         this.currentSelection.textContent = span.textContent
+      } else {
+        button.ariaChecked = 'false'
       }
 
       menu.appendChild(button)
@@ -139,8 +132,8 @@ export class AudioTrackSelection extends shaka.ui.SettingsMenu {
     this.player.configure(config)
   }
 
-  /** @private */
-  updateLocalisedStrings_() {
+  /** @override */
+  updateLocalizedStrings() {
     this.backButton.ariaLabel = this.localization.resolve('BACK')
 
     const audioTracksText = i18n.global.t('Video.Player.Audio Tracks')

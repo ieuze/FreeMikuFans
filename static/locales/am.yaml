@@ -57,6 +57,8 @@ Search / Go to URL: ''
 Search Bar:
   Clear Input: ''
   Remove: ''
+  Open Search Container: ''
+  Search: ''
 Search character limit: ''
 Search Listing:
   Label:
@@ -73,7 +75,9 @@ Search Listing:
 Search Filters:
   Search Filters: ''
   Prioritize:
+    Prioritize: ''
     Most Relevant: ''
+    Popularity: ''
   Time:
     Time: ''
     Any Time: ''
@@ -91,6 +95,9 @@ Search Filters:
   Duration:
     Duration: ''
     All Durations: ''
+    '< 3 minutes': ''
+    '3 - 20 minutes': ''
+    '> 20 minutes': ''
   Features:
     Features: ''
     HD: ''
@@ -124,6 +131,8 @@ Subscriptions:
   Load More Posts: ''
   Subscriptions Tabs: ''
   All Subscription Tabs Hidden: ''
+  Posts:
+    RSS Message: ''
 More: ''
 Channels:
   Channels: ''
@@ -149,6 +158,7 @@ User Playlists:
   Search bar placeholder: ''
   Playlists with Matching Videos: ''
 
+  This playlist is private or does not exist.: ''
   This playlist currently has no videos.: ''
 
   Create New Playlist: ''
@@ -157,6 +167,8 @@ User Playlists:
   Add to Favorites: ''
   Remove from Favorites: ''
 
+  Move Video to the Top: ''
+  Move Video to the Bottom: ''
   Move Video Up: ''
   Move Video Down: ''
   Remove from Playlist: ''
@@ -257,6 +269,9 @@ History:
 Settings:
   # On Settings Page
   Settings: ''
+  Search Settings: ''
+  Settings found: ''
+  No Matching Settings: ''
   Sort Settings Sections (A-Z): ''
   Return to Settings Menu: ''
   The app needs to restart for changes to take effect. Restart and apply change?: ''
@@ -436,6 +451,9 @@ Settings:
       Full Screen: ''
       Picture in Picture: ''
       External Player: ''
+      Full Window (Always On): ''
+      Full Screen (Always On): ''
+      Tooltip: ''
     Scroll Volume Over Video Player: ''
     Scroll Playback Rate Over Video Player: ''
     Skip by Scrolling Over Video Player: ''
@@ -448,8 +466,8 @@ Settings:
     Default Playback Rate: ''
     Max Video Playback Rate: ''
     Video Playback Rate Interval: ''
-    Default Video Format:
-      Default Video Format: ''
+    Default Media Format:
+      Default Media Format: ''
       Dash Formats: ''
       Legacy Formats: ''
       Audio Formats: ''
@@ -467,10 +485,13 @@ Settings:
       8k: ''
     Screenshot:
       Enable: ''
-      Format Label: ''
-      Quality Label: ''
+      Mode: ''
       Modes:
         Ask Path: ''
+        Save To Folder: ''
+        Clipboard: ''
+      Format Label: ''
+      Quality Label: ''
       Folder Label: ''
       Folder Button: ''
       File Name Label: ''
@@ -559,6 +580,7 @@ Settings:
     Hide Channel Podcasts: ''
     Hide Channel Releases: ''
     Hide Channel Courses: ''
+    Hide Channel Shows: ''
     Hide Videos, Playlists and Channels Containing Text: ''
     Hide Videos, Playlists and Channels Containing Text Placeholder: ''
     Hide Subscriptions Videos: ''
@@ -566,6 +588,9 @@ Settings:
     Hide Subscriptions Live: ''
     Hide Subscriptions Posts: ''
     Show Added Items: ''
+    Add: ''
+    Remove: ''
+    More Items Count: ''
   Data Settings:
     Data Settings: ''
     Select Export Type: ''
@@ -574,6 +599,7 @@ Settings:
     History File: ''
     Playlist File: ''
     Search history file: ''
+    Settings File: ''
     Export Subscriptions: ''
     Export FreeTube: ''
     Export YouTube: ''
@@ -585,6 +611,9 @@ Settings:
     Search history: ''
     Import search history: ''
     Export search history: ''
+    Import Settings: ''
+    Export Settings: ''
+    Settings Tooltip: ''
     Profile object has insufficient data, skipping item: ''
     All subscriptions and profiles have been successfully imported: ''
     All subscriptions have been successfully imported: ''
@@ -595,13 +624,18 @@ Settings:
     All watched history has been successfully imported: ''
     All watched history has been successfully exported: ''
     Playlist insufficient data: ''
-    All playlists has been successfully imported: ''
+    Playlists have been successfully imported: ''
     All playlists has been successfully exported: ''
     All search history has been successfully imported: ''
     All search history has been successfully exported: ''
+    All settings have been successfully imported: ''
+    All settings have been successfully exported: ''
     Unable to read file: ''
     Unable to write file: ''
     Unknown data key: ''
+    Setting object has insufficient data, skipping item: ''
+    Unknown setting key: ''
+    Non-transferable setting key: ''
     How do I import my subscriptions?: ''
     Manage Subscriptions: ''
   Proxy Settings:
@@ -636,16 +670,22 @@ Settings:
       Prompt To Skip: ''
       Do Nothing: ''
     Category Color: ''
+    Excluded Channels:
+      Disabled Message: ''
+      Excluded Channels: ''
+      Tooltip: ''
   Parental Control Settings:
     Parental Control Settings: ''
     Hide Unsubscribe Button: ''
     Hide Uploader on Watch page: ''
     Show Family Friendly Only: ''
     Hide Search Bar: ''
+    Disable Channel Links: ''
   Experimental Settings:
     Experimental Settings: ''
     Warning: ''
     Replace HTTP Cache: ''
+    Disable Hardware Acceleration: ''
   Password Dialog:
     Password: ''
     Enter Password To Unlock: ''
@@ -671,7 +711,6 @@ About:
   GitHub issues: ''
   Please check for duplicates before posting: ''
   Website: ''
-  Email: ''
   Mastodon: ''
   Chat on Matrix: ''
   Please read the {roomRulesLink}: ''
@@ -723,6 +762,7 @@ Profile:
   Are you sure you want to delete the selected channels?  This will not delete the channel from any other profile.: ''
   Close Profile Dropdown: ''
   Open Profile Dropdown: ''
+  Go To Profile Manager: ''
 #On Channel Page
 Channel:
   Subscribe: ''
@@ -736,9 +776,10 @@ Channel:
   This channel does not allow searching: ''
   This channel is age-restricted and currently cannot be viewed in FreeTube.: ''
   Channel Tabs: ''
+  View All: ''
   Videos:
     Videos: ''
-    This channel does not currently have any videos: ''
+    This channel has videos but none could be displayed, try fetching more: ''
     Sort Types:
       Newest: ''
       Oldest: ''
@@ -767,6 +808,9 @@ Channel:
   Courses:
     Courses: ''
     This channel does not currently have any courses: ''
+  Shows:
+    Shows: ''
+    This channel does not currently have any shows: ''
   About:
     About: ''
     Channel Description: ''
@@ -777,6 +821,7 @@ Channel:
     Joined: ''
     Location: ''
     Featured Channels: ''
+    Links: ''
   Posts:
     This channel currently does not have any posts: ''
     votes: ''
@@ -789,6 +834,7 @@ Video:
   MembersOnly: ''
   AgeRestricted: ''
   DRMProtected: ''
+  Private: ''
   More Options: ''
   Mark As Watched: ''
   Remove From History: ''
@@ -811,10 +857,14 @@ Video:
   Copy Invidious Channel Link: ''
   Hide Channel: ''
   Unhide Channel: ''
+  Enable SponsorBlock on Channel: ''
+  Disable SponsorBlock on Channel: ''
   Views: ''
   Loop Playlist: ''
   Shuffle Playlist: ''
   Reverse Playlist: ''
+  Collapse Playlist: ''
+  Expand Playlist: ''
   Previous: ''
   Next: ''
   Watched: ''
@@ -824,6 +874,11 @@ Video:
   Premieres: ''
   Upcoming: ''
   Unlisted: ''
+  AI: ''
+  'AI: Content was made with AI': ''
+  How this was made: ''
+  Station: ''
+  Premiere: ''
   Live: ''
   Live Now: ''
   Live Chat: ''
@@ -840,6 +895,7 @@ Video:
   Published on: ''
   Streamed on: ''
   Started streaming on: ''
+  Reload Page: ''
   DeArrow:
     Show Original Details: ''
     Show Modified Details: ''
@@ -898,12 +954,15 @@ Video:
   Watch:
     'Remaining preroll-ad time: {remindingTimeSeconds}s': ''
     'Remaining SABR backoff time: {remindingTimeSeconds}s': ''
+  Playlist:
+    Unavailable videos are hidden: ''
 #& Playlists
 Playlist:
   #& About
   Playlist: ''
   View Full Playlist: ''
   Last Updated On: ''
+  Unavailable videos are hidden: ''
   Sort By:
     DateAddedNewest: ''
     DateAddedOldest: ''
@@ -957,18 +1016,19 @@ Mini Player: ''
 Comments:
   Comments: ''
   Click to View Comments: ''
-  Getting comment replies, please wait: ''
   There are no more comments for this video: ''
   Hide Comments: ''
   Top comments: ''
   Newest first: ''
   View {replyCount} replies: ''
-  Hide {replyCount} replies: ''
+  Hide Replies: ''
+  Loading replies: ''
   View 1 reply from {channelName}: ''
   View {replyCount} replies from {channelName} and others: ''
   Show More Replies: ''
   There are no comments available for this video: ''
   There are no comments available for this post: ''
+  Comments are turned off: ''
   Load More Comments: ''
   Pinned by: ''
   Member: ''
@@ -992,7 +1052,7 @@ Tooltips:
     Open Deep Links In New Window: ''
   Player Settings:
     Proxy Videos Through Invidious: ''
-    Default Video Format: ''
+    Default Media Format: ''
     Scroll Playback Rate Over Video Player: ''
     Skip by Scrolling Over Video Player: ''
   External Player Settings:
@@ -1012,6 +1072,7 @@ Tooltips:
     Fetch Automatically: ''
   Experimental Settings:
     Replace HTTP Cache: ''
+    Disable Hardware Acceleration: ''
   SponsorBlock Settings:
     UseDeArrowTitles: ''
     UseDeArrowThumbnails: ''
@@ -1042,9 +1103,13 @@ Age Restricted:
   This video is age restricted: ''
 External link opening has been disabled in the general settings: ''
 Screenshot Success: ''
+Screenshot Clipboard Success: ''
 Screenshot Error: ''
+Screenshot Clipboard Error: ''
 Channel Hidden: ''
 Channel Unhidden: ''
+SponsorBlock Disabled on Channel: ''
+SponsorBlock Enabled on Channel: ''
 Trimmed input must be at least N characters long: ''
 Tag already exists: ''
 
