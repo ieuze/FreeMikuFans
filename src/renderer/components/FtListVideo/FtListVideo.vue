@@ -34,6 +34,8 @@
           :src="thumbnail"
           class="thumbnailImage"
           :class="{ blur: blurThumbnails }"
+          decoding="async"
+          loading="lazy"
           alt=""
         >
       </RouterLink>
@@ -298,7 +300,7 @@ import { vSaferHtml } from '../../directives/vSaferHtml.js'
 
 import store from '../../store/index'
 
-import { fixUrl } from '../../helpers/api/bilibili.js'
+import { fixUrl, resizeBiliImage } from '../../helpers/api/bilibili.js'
 import {
   copyToClipboard,
   formatDurationAsTimestamp,
@@ -642,12 +644,22 @@ const resolvedThumbnailUrl = computed(() => {
   return ''
 })
 
+const isCompactThumbnailCard = computed(() => {
+  return props.appearance === 'recommendation' || props.appearance === 'watchPlaylistItem'
+})
+
 const thumbnail = computed(() => {
   if (thumbnailPreference.value === 'hidden') {
     return thumbnailPlaceholder
   }
 
-  return resolvedThumbnailUrl.value || thumbnailPlaceholder
+  if (!resolvedThumbnailUrl.value) {
+    return thumbnailPlaceholder
+  }
+
+  return isCompactThumbnailCard.value
+    ? resizeBiliImage(resolvedThumbnailUrl.value, { width: 336, height: 190 })
+    : resizeBiliImage(resolvedThumbnailUrl.value, { width: 672, height: 378 })
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */

@@ -21,6 +21,8 @@
           :src="thumbnailForDisplay"
           class="thumbnailImage"
           :class="{ blur: blurThumbnails }"
+          decoding="async"
+          loading="lazy"
         >
       </RouterLink>
       <div
@@ -100,7 +102,7 @@ import FtIconButton from '../FtIconButton/FtIconButton.vue'
 
 import store from '../../store/index'
 
-import { fixUrl } from '../../helpers/api/bilibili'
+import { resizeBiliImage } from '../../helpers/api/bilibili'
 import { showToast } from '../../helpers/utils'
 import thumbnailPlaceholder from '../../assets/img/thumbnail_placeholder.svg'
 
@@ -178,7 +180,9 @@ const playlistTypeIcon = 'fa-list'
 const thumbnail = computed(() => {
   if (isUserPlaylist.value) {
     const firstVideoThumb = props.data.videos?.[0]?.videoThumbnails?.[0]?.url
-    return firstVideoThumb ? fixUrl(firstVideoThumb) : thumbnailPlaceholder
+    return firstVideoThumb
+      ? resizeBiliImage(firstVideoThumb, { width: 672, height: 378 })
+      : thumbnailPlaceholder
   }
 
   const remoteThumb = props.data.thumbnail ??
@@ -187,7 +191,7 @@ const thumbnail = computed(() => {
     props.data.videos?.[0]?.videoThumbnails?.[0]?.url
 
   return typeof remoteThumb === 'string' && remoteThumb.length > 0
-    ? fixUrl(remoteThumb)
+    ? resizeBiliImage(remoteThumb, { width: 672, height: 378 })
     : thumbnailPlaceholder
 })
 

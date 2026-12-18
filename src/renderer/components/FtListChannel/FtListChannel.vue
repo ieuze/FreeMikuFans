@@ -16,9 +16,11 @@
         aria-hidden="true"
       >
         <img
-          v-if="thumbnail"
-          :src="thumbnail"
+          v-if="displayThumbnail"
+          :src="displayThumbnail"
           class="channelImage"
+          decoding="async"
+          loading="lazy"
           alt=""
         >
         <FontAwesomeIcon
@@ -84,7 +86,7 @@ import { vSaferHtml } from '../../directives/vSaferHtml'
 
 import store from '../../store/index'
 
-import { fixUrl } from '../../helpers/api/bilibili'
+import { fixUrl, resizeBiliImage } from '../../helpers/api/bilibili'
 import { formatNumber, formatSubscriberCount } from '../../helpers/utils'
 
 const props = defineProps({
@@ -131,6 +133,10 @@ const thumbnail = computed(() => {
     props.data.upic ??
     ''
   return typeof rawThumb === 'string' && rawThumb.length > 0 ? fixUrl(rawThumb) : ''
+})
+
+const displayThumbnail = computed(() => {
+  return thumbnail.value ? resizeBiliImage(thumbnail.value, { width: 96, height: 96 }) : ''
 })
 
 /** @type {import('vue').ComputedRef<number | null>} */

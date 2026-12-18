@@ -204,6 +204,7 @@
               class="channelThumbnail"
               height="35"
               width="35"
+              decoding="async"
               loading="lazy"
               :src="channel.thumbnail"
               :alt="isOpen ? '' : channel.name"
@@ -237,7 +238,7 @@ import SideNavMoreOptions from '../SideNavMoreOptions/SideNavMoreOptions.vue'
 
 import store from '../../store/index'
 
-import { fixUrl } from '../../helpers/api/bilibili'
+import { resizeBiliImage } from '../../helpers/api/bilibili'
 import { deepCopy, localizeAndAddKeyboardShortcutToActionTitle } from '../../helpers/utils'
 import { KeyboardShortcuts } from '../../../constants'
 
@@ -259,7 +260,7 @@ const activeSubscriptions = computed(() => {
 
   subscriptions.forEach(channel => {
     if (channel.thumbnail) {
-      channel.thumbnail = fixUrl(channel.thumbnail)
+      channel.thumbnail = resizeBiliImage(channel.thumbnail, { width: 96, height: 96 })
     }
   })
 
