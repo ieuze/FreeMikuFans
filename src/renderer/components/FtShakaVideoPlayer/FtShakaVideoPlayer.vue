@@ -932,6 +932,7 @@ function getPlayerConfig(format, useAutoQuality = false, targetQuality = default
     },
     abr: {
       enabled: useAutoQuality,
+      useNetworkInformation: useAutoQuality,
       defaultBandwidthEstimate: 25_000_000,
       restrictToElementSize: useAutoQuality,
       restrictions: {
@@ -952,13 +953,13 @@ function clearAbrHeightRestriction(restoreElementSize = false) {
   if (!player) { return }
   const abrConfig = player.getConfiguration().abr
   const needsRestrictionClear = abrConfig.restrictions.maxHeight !== Infinity
-  const needsElementSizeRestore = restoreElementSize && !abrConfig.restrictToElementSize
+  const needsAutoRestore = restoreElementSize && (!abrConfig.restrictToElementSize || !abrConfig.useNetworkInformation)
 
-  if (!needsRestrictionClear && !needsElementSizeRestore) { return }
+  if (!needsRestrictionClear && !needsAutoRestore) { return }
 
   player.configure({
     abr: {
-      ...(restoreElementSize ? { restrictToElementSize: true } : {}),
+      ...(restoreElementSize ? { restrictToElementSize: true, useNetworkInformation: true } : {}),
       restrictions: {
         maxHeight: Infinity
       }
@@ -1023,10 +1024,13 @@ function setupBiliNetworkingFilters(playerInstance) {
     if ((response.status === 206 || response.status === 200) && response.data?.byteLength > 0 && response.timeMs > 0) {
       if (host) {
         const ttfbMs = origRequest?.timeToFirstByte > 0 ? origRequest.timeToFirstByte : response.timeMs
-        recordBiliCdnSample(host, {
-          ttfbMs,
-          bytesPerSec: (response.data.byteLength / response.timeMs) * 1000
-        })
+        // Only compute throughput on substantial payloads (>= 128 KiB) so tiny RTT-bound
+        // init/sidx/audio chunks do not drag a low-TTFB mirror below untouched priors.
+        const sample = { ttfbMs }
+        if (response.data.byteLength >= 131_072) {
+          sample.bytesPerSec = (response.data.byteLength / response.timeMs) * 1000
+        }
+        recordBiliCdnSample(host, sample)
       }
     }
   })
