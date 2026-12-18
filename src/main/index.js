@@ -1293,6 +1293,7 @@ function runApp() {
         session: session.defaultSession,
         useSessionCookies: false,
         redirect: 'manual',
+        referrerPolicy: 'unsafe-url',
       })
 
       let settled = false
