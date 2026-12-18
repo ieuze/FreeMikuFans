@@ -20,17 +20,6 @@
       role="main"
       :inert="isAnyPromptOpen"
     >
-      <div
-        v-if="showUpdatesBanner"
-        class="banner-wrapper"
-      >
-        <FtNotificationBanner
-          class="banner"
-          :message="updateBannerMessage"
-          role="link"
-          @click="handleUpdateBannerClick"
-        />
-      </div>
       <RouterView
         v-slot="{ Component }"
         class="routerView"
@@ -43,39 +32,6 @@
         </Transition>
       </RouterView>
     </FtFlexBox>
-    <FtPrompt
-      v-if="showReleaseNotes"
-      theme="readable-width"
-      @click="toggleShowReleaseNotes"
-    >
-      <template #label="{ labelId }">
-        <h1
-          :id="labelId"
-          class="changeLogTitle"
-          dir="ltr"
-        >
-          {{ changeLogTitle }}
-        </h1>
-      </template>
-      <bdo
-        v-safer-html.lenient="updateChangelog"
-        class="changeLogText"
-        dir="ltr"
-        lang="en"
-      />
-      <FtFlexBox>
-        <FtButton
-          :label="t('Download From Site')"
-          @click="openDownloadsPage"
-        />
-        <FtButton
-          :label="t('Close')"
-          :text-color="null"
-          :background-color="null"
-          @click="toggleShowReleaseNotes"
-        />
-      </FtFlexBox>
-    </FtPrompt>
     <FtPrompt
       v-if="showExternalLinkOpeningPrompt"
       :label="t('Are you sure you want to open this link?')"
@@ -104,7 +60,6 @@
 </template>
 
 <script setup>
-import { marked } from 'marked'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -112,35 +67,26 @@ import { useRoute, useRouter } from 'vue-router'
 import FtFlexBox from './components/ft-flex-box/ft-flex-box.vue'
 import TopNav from './components/TopNav/TopNav.vue'
 import SideNav from './components/SideNav/SideNav.vue'
-import FtNotificationBanner from './components/FtNotificationBanner/FtNotificationBanner.vue'
 import FtPrompt from './components/FtPrompt/FtPrompt.vue'
-import FtButton from './components/FtButton/FtButton.vue'
 import FtToast from './components/FtToast/FtToast.vue'
 import FtProgressBar from './components/FtProgressBar/FtProgressBar.vue'
 import FtPlaylistAddVideoPrompt from './components/FtPlaylistAddVideoPrompt/FtPlaylistAddVideoPrompt.vue'
 import FtCreatePlaylistPrompt from './components/FtCreatePlaylistPrompt/FtCreatePlaylistPrompt.vue'
 import FtKeyboardShortcutPrompt from './components/FtKeyboardShortcutPrompt/FtKeyboardShortcutPrompt.vue'
 import FtSearchFilters from './components/FtSearchFilters/FtSearchFilters.vue'
-import { vSaferHtml } from './directives/vSaferHtml.js'
 
 import store from './store/index'
 
-import packageDetails from '../../package.json'
 import { openExternalLink, openInternalPath, showToast } from './helpers/utils'
 import { translateWindowTitle } from './helpers/strings'
 import { loadLocale } from './i18n/index'
-import { getLocalClip } from './helpers/api/local.js'
-import { getClipInvidious } from './helpers/api/invidious.js'
+import { setUserSessdata } from './helpers/api/bilibili'
+
+const APP_NAME = 'FreeMikuFans'
 
 const route = useRoute()
 const router = useRouter()
 const { locale, t } = useI18n()
-
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => store.getters.getBackendFallback)
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const isSideNavOpen = computed(() => store.getters.getIsSideNavOpen)
@@ -168,26 +114,14 @@ const showProgressBar = computed(() => store.getters.getShowProgressBar)
 
 const landingPage = computed(() => '/' + store.getters.getLandingPage)
 
-/** @type {import('vue').ComputedRef<string>} */
-const defaultInvidiousInstance = computed(() => store.getters.getDefaultInvidiousInstance)
-
 const dataReady = ref(false)
 
 onMounted(async () => {
   await store.dispatch('grabUserSettings')
 
+  setUserSessdata(store.getters.getBilibiliSessdata || '')
+
   updateTheme()
-
-  await store.dispatch('fetchInvidiousInstancesFromFile')
-  if (defaultInvidiousInstance.value === '') {
-    await store.dispatch('setRandomCurrentInvidiousInstance')
-  }
-
-  store.dispatch('fetchInvidiousInstances').then(() => {
-    if (defaultInvidiousInstance.value === '') {
-      store.dispatch('setRandomCurrentInvidiousInstance')
-    }
-  })
 
   store.dispatch('grabAllProfiles', t('Profile.All Channels')).then(() => {
     store.dispatch('grabHistory')
@@ -204,10 +138,6 @@ onMounted(async () => {
     }
 
     dataReady.value = true
-
-    setTimeout(() => {
-      checkForNewUpdates()
-    }, 500)
   })
 
   if (route.path === '/') {
@@ -251,82 +181,6 @@ function updateTheme() {
 
 updateTheme()
 
-const showUpdatesBanner = ref(false)
-const latestVersionNumber = ref('')
-const showReleaseNotes = ref(false)
-const changeLogTitle = ref('')
-const updateChangelog = ref('')
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const checkForUpdates = computed(() => store.getters.getCheckForUpdates)
-
-const updateBannerMessage = computed(() => {
-  return t('Version {versionNumber} is now available!  Click for more details', {
-    versionNumber: latestVersionNumber.value
-  })
-})
-
-async function checkForNewUpdates() {
-  if (!checkForUpdates.value) {
-    return
-  }
-
-  try {
-    const response = await fetch('https://api.github.com/repos/freetubeapp/freetube/releases?per_page=1')
-    const json = await response.json()
-
-    const tagName = json[0].tag_name
-    const versionNumber = tagName.replace('v', '').replace('-beta', '')
-
-    let changelog = json[0].body
-      // Link usernames to their GitHub profiles
-      .replaceAll(/@(\S+)\b/g, '[@$1](https://github.com/$1)')
-      // Shorten pull request links to #1234
-      .replaceAll(/https:\/\/github\.com\/FreeTubeApp\/FreeTube\/pull\/(\d+)/g, '[#$1]($&)')
-
-    // Add the title
-    changelog = `${changelog}`
-
-    updateChangelog.value = marked.parse(changelog)
-    changeLogTitle.value = json[0].name
-    latestVersionNumber.value = versionNumber
-
-    const appVersion = packageDetails.version.split('.')
-    const latestVersion = versionNumber.split('.')
-
-    if (parseInt(appVersion[0]) < parseInt(latestVersion[0])) {
-      showUpdatesBanner.value = true
-    } else if (parseInt(appVersion[1]) < parseInt(latestVersion[1])) {
-      showUpdatesBanner.value = true
-    } else if (parseInt(appVersion[2]) < parseInt(latestVersion[2]) && parseInt(appVersion[1]) <= parseInt(latestVersion[1])) {
-      showUpdatesBanner.value = true
-    }
-  } catch (error) {
-    console.error('errored while checking for updates', 'https://api.github.com/repos/freetubeapp/freetube/releases?per_page=1', error)
-  }
-}
-
-function toggleShowReleaseNotes() {
-  showReleaseNotes.value = !showReleaseNotes.value
-}
-
-/**
- * @param {boolean} response
- */
-function handleUpdateBannerClick(response) {
-  if (response) {
-    showReleaseNotes.value = true
-  } else {
-    showUpdatesBanner.value = false
-  }
-}
-
-function openDownloadsPage() {
-  openExternalLink('https://freetubeapp.io#download')
-  showReleaseNotes.value = false
-  showUpdatesBanner.value = false
-}
-
 /** @type {import('vue').ComputedRef<boolean>} */
 const outlinesHidden = computed(() => store.getters.getOutlinesHidden)
 
@@ -367,27 +221,43 @@ function handleExternalLinkOpeningPromptAnswer(option) {
   showExternalLinkOpeningPrompt.value = false
 
   if (option === 'yes' && lastExternalLinkToBeOpened.value.length > 0) {
-    // Maybe user should be notified
-    // if `lastExternalLinkToBeOpened` is empty
-
-    // Open links externally
     openExternalLink(lastExternalLinkToBeOpened.value)
   }
 }
 
 /**
- * @param {PointerEvent} event
+ * @param {string} href
  */
-function isExternalLink(event) {
-  return event.target.tagName === 'A' && !event.target.href.startsWith(window.location.origin)
+function openExternalLinkWithSetting(href) {
+  if (externalLinkHandling.value === 'doNothing') {
+    showToast(t('External link opening has been disabled in the general settings'))
+  } else if (externalLinkHandling.value === 'openLinkAfterPrompt') {
+    lastExternalLinkToBeOpened.value = href
+    showExternalLinkOpeningPrompt.value = true
+  } else {
+    openExternalLink(href)
+  }
+}
+
+/**
+ * @param {PointerEvent} event
+ * @returns {HTMLAnchorElement | null}
+ */
+function getExternalLinkElement(event) {
+  const anchor = event.target?.closest?.('a[href]')
+  if (anchor && !anchor.href.startsWith(window.location.origin)) {
+    return anchor
+  }
+  return null
 }
 
 /**
  * @param {PointerEvent} event
  */
 function handleClick(event) {
-  if (isExternalLink(event)) {
-    handleLinkClick(event)
+  const anchor = getExternalLinkElement(event)
+  if (anchor) {
+    handleLinkClick(event, anchor.href)
   }
 }
 
@@ -398,70 +268,53 @@ function handleAuxClick(event) {
   // auxclick fires for all clicks not performed with the primary button
   // only handle the link click if it was the middle button,
   // otherwise the context menu breaks
-  if (isExternalLink(event) && event.button === 1) {
-    handleLinkClick(event)
+  if (event.button === 1) {
+    const anchor = getExternalLinkElement(event)
+    if (anchor) {
+      handleLinkClick(event, anchor.href)
+    }
   }
 }
 
 /**
  * @param {PointerEvent} event
+ * @param {string} href
  */
-function handleLinkClick(event) {
-  const href = event.target.href
+function handleLinkClick(event, href) {
   event.preventDefault()
 
-  // Check if it's a YouTube link, but exclude live chat pop out
-  const youtubeUrlPattern = /^https?:\/\/((www\.)?youtube\.com(\/embed)?|youtu\.be)\/(?!.*live_chat).*$/
-  const isYoutubeLink = youtubeUrlPattern.test(href)
+  const bilibiliUrlPattern = /^https?:\/\/((www\.|m\.|space\.|search\.)?bilibili\.com|b23\.tv)(\/|$)/i
+  const isBilibiliLink = bilibiliUrlPattern.test(href)
 
-  if (isYoutubeLink) {
-    // `auxclick` is the event type for non-left click
-    // https://developer.mozilla.org/en-US/docs/Web/API/Element/auxclick_event
-    handleYoutubeLink(href, {
-      doCreateNewWindow: event.type === 'auxclick'
+  if (isBilibiliLink) {
+    handleBilibiliLink(href, {
+      doCreateNewWindow: event.type === 'auxclick',
+      fallbackToExternal: true
     })
-  } else if (externalLinkHandling.value === 'doNothing') {
-    // Let user know opening external link is disabled via setting
-    showToast(t('External link opening has been disabled in the general settings'))
-  } else if (externalLinkHandling.value === 'openLinkAfterPrompt') {
-    // Storing the URL is necessary as
-    // there is no other way to pass the URL to click callback
-    lastExternalLinkToBeOpened.value = href
-    showExternalLinkOpeningPrompt.value = true
   } else {
-    // Open links externally
-    openExternalLink(href)
+    openExternalLinkWithSetting(href)
   }
 }
 
-async function handleYoutubeLink(href, { doCreateNewWindow = false } = {}) {
-  const result = await store.dispatch('getYoutubeUrlInfo', href)
+async function handleBilibiliLink(href, { doCreateNewWindow = false, fallbackToExternal = false } = {}) {
+  const result = await store.dispatch('getBilibiliUrlInfo', href)
+  const urlType = result?.urlType ?? result?.type ?? 'unknown'
 
-  switch (result.urlType) {
-    case 'clip':
+  switch (urlType) {
     case 'video': {
-      let videoId, timestamp, playlistId
-
-      if (result.urlType === 'video') {
-        videoId = result.videoId
-        timestamp = result.timestamp
-        playlistId = result.playlistId
-      } else if (result.urlType === 'clip') {
-        const clipResult = await getClip(result.clipId)
-        videoId = clipResult.videoId
-        timestamp = clipResult.startTime
-      }
-
       const query = {}
-      if (timestamp) {
-        query.timestamp = timestamp
+      if (result.page && result.page > 1) {
+        query.p = String(result.page)
       }
-      if (playlistId && playlistId.length > 0) {
-        query.playlistId = playlistId
+      if (result.timestamp) {
+        query.timestamp = result.timestamp
+      }
+      if (result.playlistId && result.playlistId.length > 0) {
+        query.playlistId = result.playlistId
       }
 
       openInternalPath({
-        path: `/watch/${videoId}`,
+        path: `/watch/${result.videoId}`,
         query,
         doCreateNewWindow
       })
@@ -469,79 +322,44 @@ async function handleYoutubeLink(href, { doCreateNewWindow = false } = {}) {
     }
 
     case 'playlist': {
-      const { playlistId, query } = result
-
       openInternalPath({
-        path: `/playlist/${playlistId}`,
-        query,
+        path: `/playlist/${result.playlistId}`,
+        query: result.query,
         doCreateNewWindow
       })
       break
     }
 
     case 'search': {
-      const { searchQuery, query } = result
-
+      const searchQuery = result.searchQuery ?? ''
       openInternalPath({
         path: `/search/${encodeURIComponent(searchQuery)}`,
-        query,
+        query: result.query,
         doCreateNewWindow,
         searchQueryText: searchQuery
       })
       break
     }
 
-    case 'hashtag': {
-      const { hashtag } = result
-      openInternalPath({
-        path: `/hashtag/${encodeURIComponent(hashtag)}`,
-        doCreateNewWindow
-      })
-      break
-    }
-
-    case 'post': {
-      const { postId, query } = result
-
-      openInternalPath({
-        path: `/post/${postId}`,
-        query,
-        doCreateNewWindow
-      })
-      break
-    }
-
     case 'channel': {
-      const { channelId, subPath, url } = result
-
+      const subPath = result.subPath || 'videos'
       openInternalPath({
-        path: `/channel/${channelId}/${subPath}`,
-        doCreateNewWindow,
-        query: {
-          url
-        }
-      })
-      break
-    }
-
-    case 'trending':
-    case 'subscriptions':
-    case 'history':
-    case 'userplaylists':
-      openInternalPath({
-        path: `/${result.urlType}`,
+        path: `/channel/${result.channelId}/${subPath}`,
         doCreateNewWindow
       })
       break
+    }
 
     case 'invalid_url': {
-      // Do nothing
       break
     }
 
     default: {
-      // Unknown URL type
-      showToast(t('Unknown YouTube url type, cannot be opened in app'))
+      if (fallbackToExternal) {
+        openExternalLinkWithSetting(href)
+      } else {
+        showToast(t('Video.Bilibili Error'))
+      }
     }
   }
 }
@@ -549,7 +367,7 @@ async function handleYoutubeLink(href, { doCreateNewWindow = false } = {}) {
 function enableOpenUrl() {
   window.ftElectron.handleOpenUrl((url) => {
     if (url) {
-      handleYoutubeLink(url)
+      handleBilibiliLink(url)
     }
   })
 }
@@ -574,11 +392,11 @@ const appTitle = computed(() => store.getters.getAppTitle)
 
 watch(appTitle, (value) => {
   if (value.length > 0) {
-    document.title = `${value} - ${packageDetails.productName}`
+    document.title = `${value} - ${APP_NAME}`
   } else {
-    document.title = packageDetails.productName
+    document.title = APP_NAME
   }
-})
+}, { immediate: true })
 
 watch(windowTitle, setWindowTitle)
 
@@ -602,15 +420,12 @@ watch(locale, (value) => {
 }, { immediate: true })
 
 // en-US is the fallback locale, which means we always need it
-// regardless of the user's settings so we can already start start loading it now
+// regardless of the user's settings so we can already start loading it now
 loadLocale('en-US')
 
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => store.getters.getCurrentInvidiousInstanceUrl)
-
 /**
- * Transforms dragged in-app URLs into YouTube ones, so they they can be dragged into other applications.
- * Cancels the drag operation if the URL is FreeTube specific and cannot be transformed e.g. user playlist URLs
+ * Transforms dragged in-app URLs into Bilibili ones, so they can be dragged into other applications.
+ * Cancels the drag operation if the URL is FreeMikuFans specific and cannot be transformed e.g. user playlist URLs
  * @param {DragEvent} event
  */
 function handleDragStart(event) {
@@ -619,7 +434,12 @@ function handleDragStart(event) {
   }
 
   const originalUrlString = event.dataTransfer.getData('text/uri-list')
-  const originalUrl = new URL(originalUrlString)
+  let originalUrl
+  try {
+    originalUrl = new URL(originalUrlString)
+  } catch {
+    return
+  }
 
   // Check if this is an in-app URL
   if (originalUrl.origin !== window.location.origin || originalUrl.pathname !== window.location.pathname) {
@@ -631,89 +451,61 @@ function handleDragStart(event) {
   const params = new URLSearchParams(query)
 
   let transformed = false
-  let transformedURL = new URL('https://www.youtube.com')
+  let transformedURL = new URL('https://www.bilibili.com')
 
   switch (pathParts[0]) {
     case 'watch':
-      transformedURL.pathname = '/watch'
-      transformedURL.searchParams.set('v', pathParts[1])
+      transformedURL.pathname = `/video/${pathParts[1]}`
 
-      if (params.has('timestamp')) {
-        transformedURL.searchParams.set('t', params.get('timestamp') + 's')
+      if (params.has('p') && Number(params.get('p')) > 1) {
+        transformedURL.searchParams.set('p', params.get('p'))
       }
 
-      if (params.has('playlistId') && params.get('playlistType') !== 'user') {
-        transformedURL.searchParams.set('list', params.get('playlistId'))
+      if (params.has('timestamp')) {
+        transformedURL.searchParams.set('t', params.get('timestamp'))
       }
 
       transformed = true
       break
     case 'playlist':
-      if (params.get('playlistType') !== 'user') {
-        transformedURL.pathname = '/playlist'
-        transformedURL.searchParams.set('list', pathParts[1])
-
-        transformed = true
+      if (params.get('playlistType') !== 'user' && pathParts[1]) {
+        const playlistId = decodeURIComponent(pathParts[1])
+        if (playlistId.startsWith('season:')) {
+          const [, mid, sid] = playlistId.split(':')
+          if (mid && sid) {
+            transformedURL = new URL(`https://space.bilibili.com/${mid}/channel/collectiondetail?sid=${sid}`)
+            transformed = true
+          }
+        } else if (playlistId.startsWith('series:')) {
+          const [, mid, sid] = playlistId.split(':')
+          if (mid && sid) {
+            transformedURL = new URL(`https://space.bilibili.com/${mid}/channel/seriesdetail?sid=${sid}`)
+            transformed = true
+          }
+        }
       }
       break
     case 'channel':
-      transformedURL.pathname = `/channel/${pathParts[1]}`
-
-      if (pathParts[2]) {
-        switch (pathParts[2]) {
-          case 'community':
-            transformedURL.pathname += '/posts'
-            break
-          case 'search':
-            transformedURL.pathname += '/search'
-            if (params.has('searchQueryText')) {
-              transformedURL.searchParams.set('query', params.get('searchQueryText'))
-            }
-            break
-          case 'videos':
-          case 'shorts':
-          case 'releases':
-          case 'podcasts':
-          case 'courses':
-          case 'shows':
-          case 'playlists':
-          case 'about':
-            transformedURL.pathname += `/${pathParts[2]}`
-            break
-        }
+      transformedURL = new URL(`https://space.bilibili.com/${pathParts[1]}`)
+      if (pathParts[2] === 'videos') {
+        transformedURL.pathname += '/video'
+      } else if (pathParts[2] === 'playlists') {
+        transformedURL.pathname += '/lists'
       }
-
       transformed = true
       break
     case 'search':
-      transformedURL.pathname = '/results'
-      transformedURL.searchParams.set('search_query', decodeURIComponent(pathParts[1]))
-      transformed = true
-      break
     case 'hashtag':
-    case 'post':
-      transformedURL.pathname = `/${pathParts[0]}/${pathParts[1]}`
+      transformedURL = new URL('https://search.bilibili.com/all')
+      transformedURL.searchParams.set('keyword', decodeURIComponent(pathParts[1] || ''))
       transformed = true
       break
-    case 'subscriptions':
-    case 'history':
-      transformedURL.pathname = `/feed/${pathParts[1]}`
-      transformed = true
-      break
-    case 'userplaylists':
-      transformedURL.pathname = '/feed/playlists'
-      transformed = true
-      break
-    case 'settings':
-      transformedURL.pathname = '/account'
-      transformed = true
-      break
-    case 'about':
-      transformedURL.pathname = '/about'
+    case 'trending':
+      transformedURL.pathname = '/v/popular/rank/all'
       transformed = true
       break
     case 'popular':
-      transformedURL = new URL(`${currentInvidiousInstanceUrl.value}/feed/popular`)
+      transformedURL.pathname = '/v/popular/all'
       transformed = true
       break
   }
@@ -736,42 +528,11 @@ function handleDragStart(event) {
       event.dataTransfer.setData('text/html', html.replaceAll(originalUrlStringEncoded, transformedURLStringEncoded))
     }
   } else {
-    // Cancel the drag operation for FreeTube specific URLs that cannot be transformed such as user playlist URLs
+    // Cancel the drag operation for FreeMikuFans specific URLs that cannot be transformed such as user playlist URLs
     event.preventDefault()
     event.stopPropagation()
   }
 }
-
-async function getClip(clipId) {
-  if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-    try {
-      return await getClipInvidious(clipId)
-    } catch (err) {
-      console.error(err)
-
-      if (process.env.SUPPORTS_LOCAL_API && backendFallback.value) {
-        console.error(
-          'Error resolving clip URL.  Falling back to Local API'
-        )
-        return await getLocalClip(clipId)
-      }
-    }
-  } else {
-    try {
-      return await getLocalClip(clipId)
-    } catch (err) {
-      console.error(err)
-
-      if (backendFallback.value) {
-        console.error(
-          'Error resolving clip URL.  Falling back to Invidious API'
-        )
-        return await getClipInvidious(clipId)
-      }
-    }
-  }
-}
-
 </script>
 
 <style src="./themes.css" />

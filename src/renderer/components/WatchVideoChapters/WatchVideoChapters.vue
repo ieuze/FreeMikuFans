@@ -42,13 +42,13 @@
         >
           <!-- Setting the aspect ratio avoids layout shifts when the images load -->
           <img
-            v-if="!compact"
+            v-if="!compact && getChapterThumbnailUrl(chapter)"
             alt=""
             aria-hidden="true"
             class="chapterThumbnail"
             loading="lazy"
-            :src="chapter.thumbnail.url"
-            :style="{ aspectRatio: chapter.thumbnail.width / chapter.thumbnail.height }"
+            :src="getChapterThumbnailUrl(chapter)"
+            :style="{ aspectRatio: getChapterThumbnailAspectRatio(chapter) }"
           >
           <div class="chapterTimestamp">
             {{ chapter.timestamp }}
@@ -106,12 +106,37 @@ const currentChapter = computed(() => {
 
 /** @type {import('vue').ComputedRef<string>} */
 const currentTitle = computed(() => {
-  return currentChapter.value.title
+  return currentChapter.value?.title ?? ''
 })
+
+/**
+ * @param {object} chapter
+ * @returns {string}
+ */
+function getChapterThumbnailUrl(chapter) {
+  if (!chapter?.thumbnail) { return '' }
+  return typeof chapter.thumbnail === 'string' ? chapter.thumbnail : (chapter.thumbnail.url || '')
+}
+
+/**
+ * @param {object} chapter
+ * @returns {number}
+ */
+function getChapterThumbnailAspectRatio(chapter) {
+  if (
+    chapter?.thumbnail &&
+    typeof chapter.thumbnail === 'object' &&
+    chapter.thumbnail.width &&
+    chapter.thumbnail.height
+  ) {
+    return chapter.thumbnail.width / chapter.thumbnail.height
+  }
+  return 16 / 9
+}
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const compact = computed(() => {
-  return !props.chapters[0].thumbnail
+  return !props.chapters.some((chapter) => Boolean(getChapterThumbnailUrl(chapter)))
 })
 
 const observeVisibilityOptions = {

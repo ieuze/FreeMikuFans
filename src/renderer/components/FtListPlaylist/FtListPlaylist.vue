@@ -57,7 +57,7 @@
           {{ channelName }}
         </RouterLink>
         <bdi
-          v-else
+          v-else-if="channelName"
           class="channelName"
         >
           {{ channelName }}
@@ -100,6 +100,7 @@ import FtIconButton from '../FtIconButton/FtIconButton.vue'
 
 import store from '../../store/index'
 
+import { fixUrl } from '../../helpers/api/bilibili'
 import { showToast } from '../../helpers/utils'
 import thumbnailPlaceholder from '../../assets/img/thumbnail_placeholder.svg'
 
@@ -120,29 +121,74 @@ const props = defineProps({
 
 const { t } = useI18n()
 
-let playlistId = ''
-let title = ''
-/** @type {string} */
-let thumbnail = thumbnailPlaceholder
-/** @type {string | null} */
-let channelId = null
-let channelName = ''
-let videoCount = 0
-/** @type {'fa-list' | 'fa-music' | 'fa-podcast' | 'fa-graduation-cap' | 'fa-tv'} */
-let playlistTypeIcon = 'fa-list'
-
 /** @type {import('vue').ComputedRef<'grid' | 'list'>} */
 const listType = computed(() => store.getters.getListType)
 
+const isUserPlaylist = computed(() => props.data._id != null)
+
+const playlistId = computed(() => {
+  if (isUserPlaylist.value) {
+    return props.data._id
+  }
+  return props.data.playlistId ?? props.data.id ?? ''
+})
+
+const title = computed(() => {
+  if (isUserPlaylist.value) {
+    return props.data.playlistName ?? ''
+  }
+  return props.data.title ?? props.data.name ?? ''
+})
+
 const titleForDisplay = computed(() => {
-  if (typeof title !== 'string') {
+  if (typeof title.value !== 'string') {
     return ''
   }
-  if (title.length <= 255) {
-    return title
+  if (title.value.length <= 255) {
+    return title.value
   }
 
-  return `${title.slice(0, 255)}...`
+  return `${title.value.slice(0, 255)}...`
+})
+
+const channelId = computed(() => {
+  if (isUserPlaylist.value) {
+    return ''
+  }
+  const id = props.data.authorId ?? props.data.channelId ?? null
+  return id != null ? String(id) : null
+})
+
+const channelName = computed(() => {
+  if (isUserPlaylist.value) {
+    return ''
+  }
+  return props.data.author ?? props.data.channelName ?? ''
+})
+
+const videoCount = computed(() => {
+  if (isUserPlaylist.value) {
+    return props.data.videos?.length ?? 0
+  }
+  return props.data.videoCount ?? props.data.total ?? props.data.videos?.length ?? 0
+})
+
+const playlistTypeIcon = 'fa-list'
+
+const thumbnail = computed(() => {
+  if (isUserPlaylist.value) {
+    const firstVideoThumb = props.data.videos?.[0]?.videoThumbnails?.[0]?.url
+    return firstVideoThumb ? fixUrl(firstVideoThumb) : thumbnailPlaceholder
+  }
+
+  const remoteThumb = props.data.thumbnail ??
+    props.data.playlistThumbnail ??
+    props.data.cover ??
+    props.data.videos?.[0]?.videoThumbnails?.[0]?.url
+
+  return typeof remoteThumb === 'string' && remoteThumb.length > 0
+    ? fixUrl(remoteThumb)
+    : thumbnailPlaceholder
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */
@@ -153,106 +199,40 @@ const thumbnailPreference = computed(() => store.getters.getThumbnailPreference)
 
 /** @type {import('vue').ComputedRef<string>} */
 const thumbnailForDisplay = computed(() => {
-  return thumbnailPreference.value !== 'hidden' ? thumbnail : thumbnailPlaceholder
+  return thumbnailPreference.value !== 'hidden' ? thumbnail.value : thumbnailPlaceholder
 })
 
-const isUserPlaylist = computed(() => props.data._id != null)
+const playlistTypeParam = computed(() => {
+  if (isUserPlaylist.value) {
+    return 'user'
+  }
+  if (playlistId.value.startsWith('season:')) {
+    return 'bili_season'
+  }
+  if (playlistId.value.startsWith('series:')) {
+    return 'bili_series'
+  }
+  return ''
+})
 
 // For `router-link` attribute `to`
 const playlistPageLinkTo = computed(() => ({
-  path: `/playlist/${playlistId}`,
+  path: `/playlist/${playlistId.value}`,
   query: {
-    playlistType: isUserPlaylist.value ? 'user' : '',
+    playlistType: playlistTypeParam.value,
     searchQueryText: props.searchQueryText,
   },
 }))
-
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
-
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => store.getters.getCurrentInvidiousInstanceUrl)
-
-if (isUserPlaylist.value) {
-  parseUserData()
-} else if (props.data.dataSource === 'local') {
-  parseLocalData()
-} else {
-  parseInvidiousData()
-}
-
-function parseInvidiousData() {
-  title = props.data.title
-
-  thumbnail = props.data.playlistThumbnail
-    .replace('https://i.ytimg.com', currentInvidiousInstanceUrl.value)
-    .replace('hqdefault', 'mqdefault')
-
-  channelName = props.data.author
-  channelId = props.data.authorId
-  playlistId = props.data.playlistId
-  videoCount = props.data.videoCount
-
-  if (props.data.isPodcast === true) {
-    playlistTypeIcon = 'fa-podcast'
-  } else if (props.data.isAlbum === true) {
-    playlistTypeIcon = 'fa-music'
-  } else if (props.data.isCourse === true) {
-    playlistTypeIcon = 'fa-graduation-cap'
-  } else if (props.data.isShow === true) {
-    playlistTypeIcon = 'fa-tv'
-  }
-
-  if (props.data.proxyThumbnail === false) {
-    thumbnail = props.data.playlistThumbnail
-  }
-}
-
-function parseLocalData() {
-  title = props.data.title
-
-  thumbnail = props.data.thumbnail
-
-  channelName = props.data.channelName
-  channelId = props.data.channelId
-  playlistId = props.data.playlistId
-  videoCount = props.data.videoCount
-  if (props.data.isPodcast === true) {
-    playlistTypeIcon = 'fa-podcast'
-  } else if (props.data.isAlbum === true) {
-    playlistTypeIcon = 'fa-music'
-  } else if (props.data.isCourse === true) {
-    playlistTypeIcon = 'fa-graduation-cap'
-  } else if (props.data.isShow === true) {
-    playlistTypeIcon = 'fa-tv'
-  }
-}
-
-function parseUserData() {
-  title = props.data.playlistName
-
-  if (props.data.videos.length > 0) {
-    const origin = backendPreference.value === 'invidious'
-      ? currentInvidiousInstanceUrl.value
-      : 'https://i.ytimg.com'
-
-    thumbnail = `${origin}/vi/${props.data.videos[0].videoId}/mqdefault.jpg`
-  }
-
-  channelName = ''
-  channelId = ''
-  playlistId = props.data._id
-  videoCount = props.data.videos.length
-}
 
 /** @type {import('vue').ComputedRef<string | null>} */
 const quickBookmarkPlaylistId = computed(() => store.getters.getQuickBookmarkTargetPlaylistId)
 
 const markedAsQuickBookmarkTarget = computed(() => {
   // Only user playlists can be target
-  return playlistId != null &&
+  return isUserPlaylist.value &&
+    playlistId.value != null &&
     quickBookmarkPlaylistId.value != null &&
-    quickBookmarkPlaylistId.value === playlistId
+    quickBookmarkPlaylistId.value === playlistId.value
 })
 
 function handleQuickBookmarkEnabledDisabledClick() {
@@ -262,7 +242,7 @@ function handleQuickBookmarkEnabledDisabledClick() {
 async function enableQuickBookmarkForThisPlaylist() {
   const currentQuickBookmarkTargetPlaylist = store.getters.getQuickBookmarkPlaylist
 
-  store.dispatch('updateQuickBookmarkTargetPlaylistId', playlistId)
+  store.dispatch('updateQuickBookmarkTargetPlaylistId', playlistId.value)
 
   if (currentQuickBookmarkTargetPlaylist != null) {
     showToast(
@@ -296,7 +276,7 @@ const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
 function handleExternalPlayer() {
   if (process.env.IS_ELECTRON) {
     window.ftElectron.openInExternalPlayer({
-      playlistId: playlistId,
+      playlistId: playlistId.value,
       playbackRate: defaultPlayback.value,
     })
   }

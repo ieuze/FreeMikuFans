@@ -77,7 +77,15 @@ export class AudioTrackSelection extends shaka.ui.SettingsMenu {
       const span = document.createElement('span')
       button.appendChild(span)
 
-      span.textContent = track.label || new Intl.DisplayNames('en', { type: 'language', languageDisplay: 'standard' }).of(track.language)
+      let label = track.label
+      if (!label && track.language && track.language !== 'und') {
+        try {
+          label = new Intl.DisplayNames('en', { type: 'language', languageDisplay: 'standard' }).of(track.language)
+        } catch {
+          label = track.language
+        }
+      }
+      span.textContent = label || track.language || ''
 
       if (track.active) {
         button.appendChild(this._checkmarkIcon)
@@ -93,7 +101,7 @@ export class AudioTrackSelection extends shaka.ui.SettingsMenu {
       count++
     }
 
-    menu.querySelector('shaka-chosen-item')?.parentElement.focus()
+    menu.querySelector('.shaka-chosen-item')?.parentElement?.focus()
 
     this.button.setAttribute('shaka-status', this.currentSelection.innerText)
 

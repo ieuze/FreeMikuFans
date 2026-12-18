@@ -49,17 +49,6 @@
         :data="data"
         :search-query-text="searchQueryText"
       />
-      <FtCommunityPost
-        v-else-if="finalDataType === 'community'"
-        :hide-forbidden-titles="hideForbiddenTitles"
-        :appearance="appearance"
-        :data="data"
-      />
-      <FtListHashtag
-        v-else-if="data.type === 'hashtag'"
-        :appearance="appearance"
-        :data="data"
-      />
     </template>
   </div>
 </template>
@@ -73,8 +62,6 @@ import { handleDragAndDrop } from '../../helpers/dragAndDrop'
 import FtListVideo from '../FtListVideo/FtListVideo.vue'
 import FtListChannel from '../FtListChannel/FtListChannel.vue'
 import FtListPlaylist from '../FtListPlaylist/FtListPlaylist.vue'
-import FtCommunityPost from '../FtCommunityPost/FtCommunityPost.vue'
-import FtListHashtag from '../FtListHashtag/FtListHashtag.vue'
 
 import store from '../../store/index'
 
@@ -193,21 +180,9 @@ const draggableEventHandlers = {
   drop: event => event.preventDefault(),
 }
 
-/** @type {import('vue').ComputedRef<'video' | 'shortVideo' | 'channel' | 'playlist' | 'community'>} */
+/** @type {import('vue').ComputedRef<'video' | 'shortVideo' | 'channel' | 'playlist'>} */
 const finalDataType = computed(() => {
   return props.data.type ?? props.dataType
-})
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const hideLiveStreams = computed(() => {
-  return store.getters.getHideLiveStreams
-})
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const hideUpcomingPremieres = computed(() => {
-  if (!props.useHideUpcomingPremieresPreference) { return false }
-
-  return store.getters.getHideUpcomingPremieres
 })
 
 /** @type {import('vue').ComputedRef<Set<string>>} */
@@ -218,7 +193,7 @@ const channelsHiddenIdSet = computed(() => {
   return store.getters.getChannelsHiddenIdSet
 })
 
-/** @type {string[]} */
+/** @type {import('vue').ComputedRef<string[]>} */
 const forbiddenTitles = computed(() => {
   if (!props.hideForbiddenTitles) { return [] }
   return JSON.parse(store.getters.getForbiddenTitles.toLowerCase())
@@ -232,26 +207,6 @@ const showResult = computed(() => {
   }
 
   if (dataType === 'video' || dataType === 'shortVideo') {
-    if (hideLiveStreams.value && (props.data.liveNow || props.data.lengthSeconds == null)) {
-      // hide livestreams
-      return false
-    }
-
-    if (hideUpcomingPremieres.value &&
-        // Observed for premieres in Local API Channels.
-        (props.data.premiereDate != null ||
-          // Invidious API
-          // `premiereTimestamp` only available on premiered videos
-          // https://docs.invidious.io/api/common_types/#videoobject
-          props.data.premiereTimestamp != null ||
-          // viewCount is our only method of detecting premieres in RSS
-          // data without sending an additional request.
-          // If we ever get a better flag, use it here instead.
-          (props.data.isRSS && props.data.viewCount === '0'))) {
-      // hide upcoming
-      return false
-    }
-
     const lowerCaseAuthor = props.data.author?.toLowerCase()
 
     if (
@@ -271,25 +226,22 @@ const showResult = computed(() => {
     }
   } else if (dataType === 'channel') {
     const attrsToCheck = [
-      // Local API
       props.data.id,
       props.data.name,
-      // Invidious API
-      // https://docs.invidious.io/api/common_types/#channelobject
       props.data.author,
       props.data.authorId,
     ]
 
-    const lowerCaseName = props.data.name?.toLowerCase()
+    const lowerCaseName = (props.data.name ?? props.data.author)?.toLowerCase()
 
-    if ((attrsToCheck.some(a => a != null && channelsHiddenIdSet.value.has(a))) ||
+    if ((attrsToCheck.some(a => a != null && channelsHiddenIdSet.value.has(String(a)))) ||
       (lowerCaseName != null && forbiddenTitles.value.some((text) => lowerCaseName.includes(text)))) {
       // hide channels by author
       return false
     }
   } else if (dataType === 'playlist') {
-    const lowerCaseTitle = props.data.title?.toLowerCase()
-    const lowerCaseChannelName = props.data.channelName?.toLowerCase()
+    const lowerCaseTitle = (props.data.title ?? props.data.playlistName)?.toLowerCase()
+    const lowerCaseChannelName = (props.data.channelName ?? props.data.author)?.toLowerCase()
 
     if ((lowerCaseTitle != null && forbiddenTitles.value.some((text) => lowerCaseTitle.includes(text))) ||
       (lowerCaseChannelName != null && forbiddenTitles.value.some((text) => lowerCaseChannelName.includes(text)))) {
@@ -297,16 +249,13 @@ const showResult = computed(() => {
     }
 
     const attrsToCheck = [
-      // Local API
       props.data.channelId,
       props.data.channelName,
-      // Invidious API
-      // https://docs.invidious.io/api/common_types/#playlistobject
       props.data.author,
       props.data.authorId,
     ]
 
-    if (attrsToCheck.some(a => a != null && channelsHiddenIdSet.value.has(a))) {
+    if (attrsToCheck.some(a => a != null && channelsHiddenIdSet.value.has(String(a)))) {
       // hide playlists by author
       return false
     }

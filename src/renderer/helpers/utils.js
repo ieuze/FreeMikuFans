@@ -2,10 +2,7 @@ import { nextTick } from 'vue'
 import i18n from '../i18n/index'
 import router from '../router/index'
 import { UnsupportedPlayerActions } from '../../constants'
-
-// allowed characters in channel handle: A-Z, a-z, 0-9, -, _, .
-// https://support.google.com/youtube/answer/11585688#change_handle
-export const CHANNEL_HANDLE_REGEX = /^@[\w.-]{3,30}$/
+import { parseBilibiliUrl } from './api/bilibili'
 
 const PUBLISHED_TEXT_REGEX = /(\d+)\s?([a-z]+)/i
 
@@ -98,68 +95,6 @@ export function calculatePublishedDate(publishedText, isLive = false, isUpcoming
   }
 
   return now - timeSpan
-}
-
-/**
- * @param {import('youtubei.js/dist/src/parser/classes/PlayerStoryboardSpec').StoryboardData} storyboard
- * @param {number} videoLengthSeconds
- * @returns {string}
- */
-export function buildVTTFileLocally(storyboard, videoLengthSeconds) {
-  let vttString = 'WEBVTT\n\n'
-  // how many images are in one image
-  const numberOfSubImagesPerImage = storyboard.columns * storyboard.rows
-  // the number of storyboard images
-  const numberOfImages = Math.ceil(storyboard.thumbnail_count / numberOfSubImagesPerImage)
-  let intervalInSeconds
-  if (storyboard.interval > 0) {
-    intervalInSeconds = storyboard.interval / 1000
-  } else {
-    intervalInSeconds = videoLengthSeconds / (numberOfImages * numberOfSubImagesPerImage)
-  }
-  let startHours = 0
-  let startMinutes = 0
-  let startSeconds = 0
-  let endHours = 0
-  let endMinutes = 0
-  let endSeconds = intervalInSeconds
-  for (let i = 0; i < numberOfImages; i++) {
-    const currentUrl = storyboard.template_url.replace('$M.jpg', `${i}.jpg`)
-    let xCoord = 0
-    let yCoord = 0
-    for (let j = 0; j < numberOfSubImagesPerImage; j++) {
-      // add the timestamp information
-      const paddedStartHours = startHours.toString().padStart(2, '0')
-      const paddedStartMinutes = startMinutes.toString().padStart(2, '0')
-      const paddedStartSeconds = startSeconds.toFixed(3).padStart(6, '0')
-      const paddedEndHours = endHours.toString().padStart(2, '0')
-      const paddedEndMinutes = endMinutes.toString().padStart(2, '0')
-      const paddedEndSeconds = endSeconds.toFixed(3).padStart(6, '0')
-      vttString += `${paddedStartHours}:${paddedStartMinutes}:${paddedStartSeconds} --> ${paddedEndHours}:${paddedEndMinutes}:${paddedEndSeconds}\n`
-      // add the current image url as well as the x, y, width, height information
-      vttString += `${currentUrl}#xywh=${xCoord},${yCoord},${storyboard.thumbnail_width},${storyboard.thumbnail_height}\n\n`
-      // update the variables
-      startHours = endHours
-      startMinutes = endMinutes
-      startSeconds = endSeconds
-      endSeconds += intervalInSeconds
-      if (endSeconds >= 60) {
-        endSeconds -= 60
-        endMinutes += 1
-      }
-      if (endMinutes >= 60) {
-        endMinutes -= 60
-        endHours += 1
-      }
-      // x coordinate can only be smaller than the width of one subimage * the number of subimages per row
-      xCoord = (xCoord + storyboard.thumbnail_width) % (storyboard.thumbnail_width * storyboard.columns)
-      // only if the x coordinate is , so in a new row, we have to update the y coordinate
-      if (xCoord === 0) {
-        yCoord += storyboard.thumbnail_height
-      }
-    }
-  }
-  return vttString
 }
 
 /**
@@ -518,16 +453,15 @@ export function formatDurationAsTimestamp(lengthSeconds) {
 }
 
 /**
- * @param {{prioritize? : string, time?: string, duration?: string, features: string[]}?} filtersA
- * @param {{prioritize? : string, time?: string, duration?: string, features: string[]}?} filtersB
+ * @param {{ prioritize?: string, sortBy?: string, type?: string, duration?: string }?} filtersA
+ * @param {{ prioritize?: string, sortBy?: string, type?: string, duration?: string }?} filtersB
  * @returns {boolean}
  */
 export function searchFiltersMatch(filtersA, filtersB) {
   return filtersA?.prioritize === filtersB?.prioritize &&
-    filtersA?.time === filtersB?.time &&
+    filtersA?.sortBy === filtersB?.sortBy &&
     filtersA?.type === filtersB?.type &&
-    filtersA?.duration === filtersB?.duration &&
-    filtersA?.features?.length === filtersB?.features?.length && filtersA?.features?.every((val, index) => val === filtersB?.features[index])
+    filtersA?.duration === filtersB?.duration
 }
 
 /**
@@ -628,93 +562,55 @@ export function showExternalPlayerUnsupportedActionToast(externalPlayer, action)
   showToast(message)
 }
 
+/**
+ * Extract video parameters from a Bilibili video URL or bare BV/AV ID.
+ * @param {string} url
+ * @returns {{ videoId: string | null, page: number, timestamp: number | null, playlistId: string | null }}
+ */
 export function getVideoParamsFromUrl(url) {
-  /** @type {URL} */
-  let urlObject
-  const paramsObject = { videoId: null, timestamp: null, playlistId: null }
+  const parsed = parseBilibiliUrl(url)
+  if (parsed && parsed.type === 'video') {
+    return {
+      videoId: parsed.videoId,
+      page: parsed.page || 1,
+      timestamp: parsed.timestamp || null,
+      playlistId: null,
+    }
+  }
+  if (parsed && parsed.type === 'playlist') {
+    return {
+      videoId: null,
+      page: 1,
+      timestamp: null,
+      playlistId: parsed.playlistId,
+    }
+  }
+  return { videoId: null, page: 1, timestamp: null, playlistId: null }
+}
+
+/**
+ * Extract stream URL expiration time from Bilibili `?deadline=<unix_sec>` (or fallback `?expire=`).
+ * @param {string | null | undefined} url
+ * @returns {Date | null}
+ */
+export function extractExpiryDateFromStreamingUrl(url) {
+  if (!url || typeof url !== 'string') {
+    return null
+  }
   try {
-    urlObject = new URL(url)
+    const parsedUrl = new URL(url)
+    const raw = parsedUrl.searchParams.get('deadline') || parsedUrl.searchParams.get('expire')
+    if (!raw) {
+      return null
+    }
+    const unixSeconds = Number(raw)
+    if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) {
+      return null
+    }
+    return new Date(unixSeconds * 1000)
   } catch {
-    return paramsObject
+    return null
   }
-
-  function extractParams(videoId) {
-    paramsObject.videoId = videoId
-    let timestamp = urlObject.searchParams.get('t')
-    if (timestamp && (timestamp.includes('h') || timestamp.includes('m') || timestamp.includes('s'))) {
-      const { seconds, minutes, hours } = timestamp.match(/(?:(?<hours>(\d+))h)?(?:(?<minutes>(\d+))m)?(?:(?<seconds>(\d+))s)?/).groups
-      let time = 0
-
-      if (seconds) {
-        time += Number(seconds)
-      }
-
-      if (minutes) {
-        time += 60 * Number(minutes)
-      }
-
-      if (hours) {
-        time += 3600 * Number(hours)
-      }
-
-      timestamp = time
-    }
-    paramsObject.timestamp = timestamp
-  }
-
-  const extractors = [
-    // anything with /watch?v=
-    function () {
-      if (urlObject.pathname === '/watch' && urlObject.searchParams.has('v')) {
-        extractParams(urlObject.searchParams.get('v').slice(0, 11))
-        paramsObject.playlistId = urlObject.searchParams.get('list')
-        return paramsObject
-      }
-    },
-    // youtu.be
-    function () {
-      if (urlObject.host === 'youtu.be' && /^\/[\w-]{11,}/.test(urlObject.pathname)) {
-        extractParams(urlObject.pathname.slice(1, 12))
-        paramsObject.playlistId = urlObject.searchParams.get('list')
-        return paramsObject
-      }
-    },
-    // youtube.com/embed
-    function () {
-      if (/^\/embed\/[\w-]+$/.test(urlObject.pathname)) {
-        const urlTail = urlObject.pathname.replace('/embed/', '')
-        if (urlTail === 'videoseries') {
-          paramsObject.playlistId = urlObject.searchParams.get('list')
-        } else {
-          extractParams(urlTail)
-        }
-        return paramsObject
-      }
-    },
-    // youtube.com/shorts
-    function () {
-      if (/^\/shorts\/[\w-]+$/.test(urlObject.pathname)) {
-        extractParams(urlObject.pathname.replace('/shorts/', ''))
-        return paramsObject
-      }
-    },
-    // youtube.com/live
-    function () {
-      if (/^\/live\/[\w-]+$/.test(urlObject.pathname)) {
-        extractParams(urlObject.pathname.replace('/live/', ''))
-        return paramsObject
-      }
-    },
-    // cloudtube
-    function () {
-      if (/^cadence\.(gq|moe)$/.test(urlObject.host) && /^\/cloudtube\/video\/[\w-]+$/.test(urlObject.pathname)) {
-        extractParams(urlObject.pathname.slice('/cloudtube/video/'.length))
-        return paramsObject
-      }
-    }
-  ]
-
-  return extractors.reduce((a, c) => a || c(), null) || paramsObject
 }
 
 /**
@@ -774,7 +670,6 @@ export function isNumberRounded(number) {
 }
 
 export function formatSubscriberCount(number) {
-  // aligns with subscriber count precision outlined here: https://support.google.com/youtube/answer/6051134
   return formatNumber(number, number >= 1000 ? { notation: 'compact', maximumSignificantDigits: 3 } : undefined)
 }
 
@@ -970,49 +865,6 @@ export function base64EncodeUtf8(text) {
 
   const binString = Array.from(bytes, (byte) => String.fromCodePoint(byte)).join('')
   return btoa(binString)
-}
-
-/**
- * @overload
- * @param {string} channelId
- * @param {'videos' | 'live' | 'shorts'} type
- * @param {'newest' | 'popular'} sortBy
- * @returns {string}
- *
- * @overload
- * @param {string} channelId
- * @param {'all'} type
- * @returns {string}
- *
- * @param {string} channelId
- * @param {'all' | 'videos' | 'live' | 'shorts'} type
- * @param {('newest' | 'popular')?} [sortBy]
- * @returns {string}
- */
-
-export function getChannelPlaylistId(channelId, type, sortBy) {
-  switch (type) {
-    case 'videos':
-      if (sortBy === 'popular') {
-        return channelId.replace(/^UC/, 'UULP')
-      } else {
-        return channelId.replace(/^UC/, 'UULF')
-      }
-    case 'live':
-      if (sortBy === 'popular') {
-        return channelId.replace(/^UC/, 'UUPV')
-      } else {
-        return channelId.replace(/^UC/, 'UULV')
-      }
-    case 'shorts':
-      if (sortBy === 'popular') {
-        return channelId.replace(/^UC/, 'UUPS')
-      } else {
-        return channelId.replace(/^UC/, 'UUSH')
-      }
-    case 'all':
-      return channelId.replace(/^UC/, 'UU')
-  }
 }
 
 function getIndividualLocalizedShortcut(shortcut) {

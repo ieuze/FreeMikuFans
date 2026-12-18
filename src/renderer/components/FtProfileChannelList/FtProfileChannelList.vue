@@ -45,7 +45,7 @@
       v-if="showDeletePrompt"
       :label="deletePromptMessage"
       :option-names="deletePromptNames"
-      :option-values="DELTE_PROMPT_VALUES"
+      :option-values="DELETE_PROMPT_VALUES"
       :is-first-option-destructive="true"
       @click="handleDeletePromptClick"
     />
@@ -64,8 +64,8 @@ import FtPrompt from '../FtPrompt/FtPrompt.vue'
 
 import store from '../../store/index'
 
+import { fixUrl } from '../../helpers/api/bilibili'
 import { deepCopy, showToast } from '../../helpers/utils'
-import { youtubeImageUrlToInvidious } from '../../helpers/api/invidious'
 
 /**
  * @typedef {object} Profile
@@ -93,16 +93,6 @@ const props = defineProps({
   }
 })
 
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => {
-  return store.getters.getBackendPreference
-})
-
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => {
-  return store.getters.getCurrentInvidiousInstanceUrl
-})
-
 const intlCollator = computed(() => {
   return new Intl.Collator([locale.value, 'en'], { sensitivity: 'base' })
 })
@@ -122,13 +112,11 @@ function loadSubscriptions() {
 
   subscriptions_.sort((a, b) => collator.compare(a.name, b.name))
 
-  if (backendPreference.value === 'invidious') {
-    const instanceUrl = currentInvidiousInstanceUrl.value
-
-    subscriptions_.forEach((channel) => {
-      channel.thumbnail = youtubeImageUrlToInvidious(channel.thumbnail, instanceUrl)
-    })
-  }
+  subscriptions_.forEach((channel) => {
+    if (channel.thumbnail) {
+      channel.thumbnail = fixUrl(channel.thumbnail)
+    }
+  })
 
   subscriptions.value = subscriptions_
 }
@@ -170,7 +158,7 @@ function handleChannelToggle(channelId) {
   }
 }
 
-const DELTE_PROMPT_VALUES = ['delete', 'cancel']
+const DELETE_PROMPT_VALUES = ['delete', 'cancel']
 
 const deletePromptNames = computed(() => [
   t('Yes, Delete'),

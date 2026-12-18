@@ -46,6 +46,10 @@ Search Filters:
     Most Relevant: '最相关'
     Prioritize: 优先
     Popularity: 流行度
+    Most Views: 最多播放
+    Upload Date: 最新发布
+    Most Danmaku: 最多弹幕
+    Most Favorited: 最多收藏
   Time:
     Time: '发布时间'
     Any Time: '任何时间'
@@ -58,6 +62,7 @@ Search Filters:
     All Types: '所有类型'
     Videos: '视频'
     Channels: '频道'
+    Anime: 番剧
     #& Playlists
     Movies: 电影
   Duration:
@@ -66,6 +71,10 @@ Search Filters:
     '< 3 minutes': '< 3分钟'
     '> 20 minutes': '> 20分钟'
     '3 - 20 minutes': 3-20 分钟
+    '< 10 minutes': 10 分钟以下
+    '10 - 30 minutes': '10 - 30 分钟'
+    '30 - 60 minutes': '30 - 60 分钟'
+    '> 60 minutes': 60 分钟以上
   Search Results: '搜索结果'
   Fetching results. Please wait: '摘取结果中。请稍候'
   Fetch more results: '摘取更多结果'
@@ -102,10 +111,22 @@ Subscriptions:
     RSS Message: YouTube 不提供帖子的 RSS 源。禁用 "{rssSetting}" 设置查看帖子或启用 "{hideSetting}" 设置隐藏此标签页。
 Trending:
   Trending: '热门'
+  All: 全站
+  Music: 音乐
+  Anime: 动画
   Trending Tabs: 流行标签
   Gaming: 游戏
+  Knowledge: 知识
+  Tech: 科技
+  Life: 生活
+  Dance: 舞蹈
+  Movies: 影视
+  Entertainment: 娱乐
   Sports: 体育
 Most Popular: '最流行'
+Popular:
+  Recommended: 首页推荐
+  Refresh Recommendations: 换一换
 Playlists: '播放列表'
 User Playlists:
   Your Playlists: '您的播放列表'
@@ -247,8 +268,12 @@ Settings:
     Auto Load Next Page:
       Label: 自动加载下一页
       Tooltip: 自动加载额外页面和评论。
-    Open Deep Links In New Window: 在新窗口打开传递到 FreeTube 的 URL
+    Open Deep Links In New Window: 在新窗口打开传递到 FreeMikuFans 的 URL
     Minimize to system tray: 最小化到系统托盘
+    Bilibili Cookie: 'Bilibili Cookie (SESSDATA)'
+    Bilibili Cookie Placeholder: '可选：填写 SESSDATA 以解锁 AI 字幕与大会员高画质'
+    Clear Cookie: 清除
+    Bilibili Cookie Note: '无需登录即可观看 1080P 视频。填写 SESSDATA 可解锁 AI 字幕与大会员 4K/1080P60 画质。'
   Theme Settings:
     Theme Settings: '主题'
     Match Top Bar with Main Color: '顶部菜单栏对应主颜色'
@@ -368,7 +393,7 @@ Settings:
     Expand Side Bar by Default: 默认展开侧边栏
     Disable Smooth Scrolling: 禁用平滑滚动
     Hide Side Bar Labels: 隐藏侧边栏标签
-    Hide FreeTube Header Logo: 隐藏 FreeTube 标题徽标
+    Hide FreeTube Header Logo: 隐藏 FreeMikuFans 标题徽标
   Player Settings:
     Player Settings: '播放器'
     Play Next Video: '自动播放推荐的视频'
@@ -431,6 +456,17 @@ Settings:
       Full Window (Always On): 整个窗口（始终开启）
       Full Screen (Always On): 整个屏幕（始终开启）
       Tooltip: 多数默认观看模式仅在每个观看会话开始时应用。会话期间所做的更改持续到会话结束。每当切换到新视频时应用“始终开启”观看模式，不论观看上个视频时做了什么观看模式更改。
+    Danmaku:
+      Danmaku Settings: 弹幕设置
+      Enable Danmaku: 启用弹幕
+      Opacity: 弹幕透明度
+      Font Size: 弹幕字号
+      Speed: 弹幕速度
+      Display Area: 显示区域
+      Hide Scrolling: 屏蔽滚动弹幕
+      Hide Top: 屏蔽顶部弹幕
+      Hide Bottom: 屏蔽底部弹幕
+      Block Keywords: 屏蔽关键词
   Subscription Settings:
     Subscription Settings: '订阅'
     Fetch Feeds from RSS: 从RSS摘取推送
@@ -484,6 +520,7 @@ Settings:
     Export NewPipe: 导出NewPipe
     Export YouTube: 导出YouTube
     Export FreeTube: 导出FreeTube
+    Export FreeMikuFans: 导出 FreeMikuFans
     Export Subscriptions: 导出订阅
     Import Subscriptions: 导入订阅
     Select Export Type: 选择导出类型
@@ -522,7 +559,7 @@ Settings:
     Hide Comment Likes: 隐藏评论点赞
     Hide Live Chat: 隐藏在线聊天
     Hide Channel Subscribers: 隐藏频道订阅者
-    Hide Video Likes And Dislikes: 隐藏视频喜欢与不喜欢
+    Hide Video Likes And Dislikes: 隐藏视频点赞
     Hide Video Views: 隐藏视频观看数量
     Distraction Free Settings: 零打扰
     Hide Active Subscriptions: 隐藏活跃的订阅
@@ -535,7 +572,7 @@ Settings:
     Hide Chapters: 隐藏章节
     Hide Upcoming Premieres: 隐藏即将到来的首映
     Hide Channels: 隐藏频道中的视频
-    Hide Channels Placeholder: 频道ID
+    Hide Channels Placeholder: '频道 ID（Bilibili UID / mid）'
     Display Titles Without Excessive Capitalisation: 去除标题中对字母大写和标点符号的过度使用
     Hide Featured Channels: 隐藏精选频道
     Hide Channel Playlists: 隐藏频道“播放列表”标签
@@ -582,12 +619,14 @@ Settings:
     Clicking on Test Proxy will send a request to: 点击测试代理将会发送一个请求给
     Proxy Port Number: 代理端口号
     Proxy Host: 代理主机
-    Proxy Warning: FreeTube 没有内置的代理，但可以连接到外部代理，例如像 Tor 这样运行在你机器上的代理，或者如某些 VPN 提供的 SOCKS5 代理这样的外部代理。如果开启了代理选项，请确保你的代理/Tor 正确配置，否则 FreeTube 无法获取任何数据。
+    Proxy Warning: FreeMikuFans 没有内置的代理，但可以连接到外部代理，例如像 Tor 这样运行在你机器上的代理，或者如某些 VPN 提供的 SOCKS5 代理这样的外部代理。如果开启了代理选项，请确保你的代理/Tor 正确配置，否则 FreeMikuFans 无法获取任何数据。
     Proxy Username: 代理用户名
     Proxy Password: 代理密码
   SponsorBlock Settings:
     Notify when sponsor segment is skipped: 当赞助商时间被跳过时通知
-    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': 赞助商区域调用的API地址（默认是 https://sponsor.ajay.app）
+    BilibiliSponsorBlock Description: 'BilibiliSponsorBlock (bsbsb.top) 可自动跳过 Bilibili 视频中的恰饭片段。'
+    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': 'SponsorBlock API 地址（默认是 https://bsbsb.top）'
+    'SponsorBlock API Url (Default is https://bsbsb.top)': 'SponsorBlock API 地址（默认是 https://bsbsb.top）'
     Enable SponsorBlock: 开启赞助商区域
     SponsorBlock Settings: SponsorBlock
     Skip Options:
@@ -603,7 +642,7 @@ Settings:
     Excluded Channels:
       Disabled Message: 用 ID 排除了一些频道，未处理它们。当这些 ID 在更新时功能被阻止
       Excluded Channels: 排除的频道
-      Tooltip: 输入禁用 SponsorBlock 的频道。此频道视频中的赞助片段不会被跳过。输入的频道 ID 必须完全匹配，区分大小写。
+      Tooltip: 输入要禁用 SponsorBlock 的 Bilibili UP 主 UID（纯数字 mid）。该 UP 主视频中的赞助片段不会被跳过。
   External Player Settings:
     Custom External Player Arguments: 定制外部播放器的参数
     Custom External Player Executable: 自定义外部播放器的可执行文件
@@ -669,7 +708,8 @@ About:
   AGPLv3: AGPLv3
   Licensed under the {licenseLink}: 在 {licenseLink} 许可证下授权
   Please read the {roomRulesLink}: 请阅读 {roomRulesLink}
-  FreeTube is made possible by {creditsPageLink}: 没有 {creditsPageLink} 就不可能有 FreeTube
+  FreeMikuFans Description: 'FreeMikuFans 是一款基于 FreeTube 的开源隐私友好型 Bilibili 桌面客户端。'
+  FreeTube is made possible by {creditsPageLink}: 'FreeMikuFans 基于 {creditsPageLink} 构建。'
 Channel:
   Subscribe: '订阅'
   Unsubscribe: '取消订阅'
@@ -865,6 +905,18 @@ Video:
   'AI: Content was made with AI': AI：内容由 AI 制作
   How this was made: 这是怎么制作的
   Reload Page: 重新加载页面
+  Parts: 分P
+  Collection: 合集
+  Bilibili Error: 加载 Bilibili 数据失败
+  Counts:
+    Coins: '{count} 投币'
+    Favorites: '{count} 收藏'
+    Danmaku: '{count} 弹幕'
+  Danmaku:
+    Danmaku: 弹幕
+    Danmaku is on: 弹幕已开启
+    Danmaku is off: 弹幕已关闭
+    Toggle Danmaku: 开关弹幕
 Playlist:
   #& About
   View Full Playlist: '查看完整播放列表'
@@ -912,6 +964,8 @@ Share:
   Invidious Channel URL copied to clipboard: Invidious频道URL已复制到剪贴板
   Share Channel: 分享频道
   Share Post: 分享帖子
+  Open in Bilibili: 在 Bilibili 中打开
+  Copy Bilibili Link: 复制 Bilibili 链接
 Mini Player: '迷你播放器'
 Comments:
   Comments: '评论'
@@ -1004,23 +1058,23 @@ This video is unavailable because of missing formats. This can happen due to cou
 Tooltips:
   Subscription Settings:
     Fetch Feeds from RSS: 启用后，FreeTube 将使用 RSS 而非默认方式来取得您的订阅推送。RSS 更快而且可避免 IP 封锁，但不提供某些信息，如视频长度，直播状态或帖子
-    Fetch Automatically: 启用后，打开新窗口和开启 FreeTube 时，FreeTube 会自动抓取你的订阅源。
+    Fetch Automatically: 启用后，启动或打开新窗口时，FreeMikuFans 会自动抓取你的订阅源。
   Player Settings:
-    Default Media Format: 设置播放视频时使用的格式。DASH 格式可以播放更高质量的视频。 传统格式限制为最大 360p，但使用较少的带宽。 音频格式是纯音频流。
+    Default Media Format: 设置播放视频时使用的格式。DASH 格式支持更高画质。音频格式为纯音频流。
     Proxy Videos Through Invidious: 将连接到 Invidious而非直接连接到 YouTube 来提供影片。
     Scroll Playback Rate Over Video Player: 当光标位于视频上方时，按住 Control 键(Mac 上的 Command 键)，前后滚动鼠标滚轮，控制播放速度。按住 Control 键(Mac 上的 Command 键)，左键点击鼠标快速返回到默认播放速率(1x，除非在设置中改变了数值)。
     Skip by Scrolling Over Video Player: 使用滚轮跳过视频，MPV 风格。
   General Settings:
     Invidious Instance: FreeTube 要连接到哪个 Invidious 实例进行 API 调用。更改此设置只应用到当前窗口，除非你将此实例设为默认。
-    Thumbnail Preference: FreeTube 中所有缩略图会被替换为模糊不清或隐藏的视频帧而非默认缩略图。
+    Thumbnail Preference: FreeMikuFans 中所有缩略图会被替换为模糊或隐藏样式而非默认缩略图。
     Fallback to Non-Preferred Backend on Failure: 当您的首选API有问题时，FreeTube将自动尝试使用您的非首选API 作为后备方案。
     Preferred API Backend: 选择FreeTube 要用于取得数据的后端。本地API 是内置提取器。Invidious API需要Invidious服务器才能连接。
     Region for Trending: 热门区域让您挑选您想要显示哪个国家的热门视频。
-    External Link Handling: "选择单击一个无法在 FreeTube 中打开的链接时触发的默认操作。\n默认情况下，FreeTube 将在您的默认浏览器中打开所点击链接。\n"
-    Open Deep Links In New Window: 在新窗口由浏览器的重定向扩展或命令行变量传递到 FreeTube 的 URL。
+    External Link Handling: "选择单击一个无法在 FreeMikuFans 中打开的链接时触发的默认操作。\n默认情况下，FreeMikuFans 将在您的默认浏览器中打开所点击链接。\n"
+    Open Deep Links In New Window: 在新窗口中打开由浏览器重定向扩展或命令行参数传递到 FreeMikuFans 的 URL。
   External Player Settings:
-    External Player: 选择一个外部播放器将在缩略图上显示一个图标，用于在外部播放器中打开视频(播放列表，如果支持)。警告，Invidious 设置不影响外部播放器。
-    Custom External Player Executable: 默认情况下，FreeTube 假设选择的外部播放器可以通过 PATH 环境变量找到。如果需要，可以在这里设置自定义路径。
+    External Player: 选择一个外部播放器将在缩略图上显示一个图标，用于在外部播放器中打开视频（如支持则包含播放列表）。
+    Custom External Player Executable: 默认情况下，FreeMikuFans 假设选择的外部播放器可以通过 PATH 环境变量找到。如果需要，可以在这里设置自定义路径。
     Ignore Warnings: 当前外部播放器不支持当前操作时(例如，颠倒播放列表文件顺序)，抑制警告。
     DefaultCustomArgumentsTemplate: "(默认: '{defaultCustomArguments}')"
     Custom External Player Arguments: 任何你希望传递给外部播放器的自定义命令行参数。
@@ -1029,10 +1083,10 @@ Tooltips:
     Replace HTTP Cache: 禁用 Electron 基于磁盘的 HTTP 缓存，启用自定义内存中图像缓存。会增加内存的使用。
     Disable Hardware Acceleration: 禁用 GPU 硬件加速。可能修复图形问题，但可能表现得更差。
   Distraction Free Settings:
-    Hide Channels: 输入频道 ID 使其中的所有视频、播放列表和频道本身不出现在搜索结果、时下流行、最受欢迎和推荐中。 输入的频道 ID 必须完全匹配，并且区分大小写。
+    Hide Channels: 输入 Bilibili UP 主 UID（纯数字 mid），使其中的所有视频、合集和频道本身不出现在搜索结果、排行榜、热门和推荐中。
     Hide Subscriptions Live: 此设置被应用级的 "{appWideSetting}" 设置所覆盖，"{appWideSetting}" 位于 "{subsection}" 部分，该部分在 "{settingsSection}" 中
-    Hide Videos, Playlists and Channels Containing Text: 输入单词、单词片段或词组（区分大小写）在整个 FreeTube 软件中隐藏所有原始标题包含这些内容的视频和播放列表。注意：历史记录、你的播放列表和播放列表内的视频不受限制约束。
-    Hide Videos on Watch: 在订阅和频道页上的视频、短视频和直播标签页中隐藏已观看的视频。这不影响频道页上的主页
+    Hide Videos, Playlists and Channels Containing Text: 输入单词、单词片段或词组（不区分大小写）在整个 FreeMikuFans 软件中隐藏所有原始标题包含这些内容的视频、播放列表和频道。注意：历史记录、你的播放列表和播放列表内的视频不受此限制。
+    Hide Videos on Watch: 在订阅和频道页中隐藏已观看的视频。
   SponsorBlock Settings:
     UseDeArrowTitles: 使用来自 DeArrow 的用户提交的标题替换原始视频标题。
     UseDeArrowThumbnails: 用来自 DeArrow 的缩略图替换原本的视频缩略图。
@@ -1044,7 +1098,7 @@ Search Bar:
   Open Search Container: 打开搜索容器
   Search: 搜索
 Are you sure you want to open this link?: 您确定要打开此链接吗？
-Unknown YouTube url type, cannot be opened in app: 未知的 YouTube url 类型，不能在应用程序中打开
+Unknown YouTube url type, cannot be opened in app: 未知的 Bilibili URL 类型，无法在应用中打开
 External link opening has been disabled in the general settings: 外部链接打开在常规设置中被禁用
 Default Invidious instance has been set to {instance}: 默认的 Invidious 实例已被设置为 {instance}
 Playing Next Video Interval: 马上播放下一个视频。单击取消。| {nextVideoInterval} 秒内播放下个视频。单击取消。 | {nextVideoInterval} 秒内播放下个视频。单击取消。
@@ -1168,6 +1222,7 @@ KeyboardShortcutPrompt:
   Home: 跳转到视频开头
   Skip to Next Video: 跳到播放列表中下一个视频或下一个推荐的视频
   Skip to Previous Video: 跳到播放列表中前一个视频
+  Toggle Danmaku: 开关弹幕
 shortcutLabelSeparator: ｜
 Compact side navigation: 紧凑侧边栏导航
 Expand side navigation: 扩展侧边栏导航

@@ -3,9 +3,9 @@
     <div
       class="bannerContainer"
       :class="{
-        default: !bannerUrl
+        default: !normalizedBannerUrl
       }"
-      :style="{ '--banner-url': `url('${bannerUrl}')` }"
+      :style="normalizedBannerUrl ? { '--banner-url': `url('${normalizedBannerUrl}')` } : {}"
     />
 
     <div
@@ -19,9 +19,9 @@
           class="thumbnailContainer"
         >
           <img
-            v-if="thumbnailUrl"
+            v-if="normalizedThumbnailUrl"
             class="thumbnail"
-            :src="thumbnailUrl"
+            :src="normalizedThumbnailUrl"
             alt=""
           >
           <FontAwesomeIcon
@@ -59,8 +59,8 @@
           <FtSubscribeButton
             v-if="!hideUnsubscribeButton && (!hasErrorMessage || isSubscribed)"
             :channel-id="id"
-            :channel-name="name"
-            :channel-thumbnail="thumbnailUrl"
+            :channel-name="name || id"
+            :channel-thumbnail="normalizedThumbnailUrl || null"
             @subscribed="subscribed"
           />
         </div>
@@ -75,22 +75,6 @@
           role="tablist"
           :aria-label="$t('Channel.Channel Tabs')"
         >
-          <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-          <div
-            v-if="visibleTabs.includes('home')"
-            id="homeTab"
-            class="tab"
-            :class="{ selectedTab: currentTab === 'home' }"
-            role="tab"
-            :aria-selected="currentTab === 'home'"
-            aria-controls="homePanel"
-            :tabindex="(currentTab === 'home' || currentTab === 'search') ? 0 : -1"
-            @click="changeTab('home')"
-            @keydown.left.right="focusTab('home', $event)"
-            @keydown.enter.space.prevent="changeTab('home')"
-          >
-            {{ $t("Channel.Home.Home") }}
-          </div>
           <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
           <div
             v-if="visibleTabs.includes('videos')"
@@ -109,102 +93,6 @@
           </div>
           <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
           <div
-            v-if="visibleTabs.includes('shorts')"
-            id="shortsTab"
-            class="tab"
-            :class="{ selectedTab: currentTab === 'shorts' }"
-            role="tab"
-            :aria-selected="currentTab === 'shorts'"
-            aria-controls="shortPanel"
-            :tabindex="currentTab === 'shorts' ? 0 : -1"
-            @click="changeTab('shorts')"
-            @keydown.left.right="focusTab('shorts', $event)"
-            @keydown.enter.space.prevent="changeTab('shorts')"
-          >
-            {{ $t("Global.Shorts") }}
-          </div>
-          <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-          <div
-            v-if="visibleTabs.includes('live')"
-            id="liveTab"
-            class="tab"
-            :class="{ selectedTab: currentTab === 'live' }"
-            role="tab"
-            :aria-selected="currentTab === 'live'"
-            aria-controls="livePanel"
-            :tabindex="currentTab === 'live' ? 0 : -1"
-            @click="changeTab('live')"
-            @keydown.left.right="focusTab('live', $event)"
-            @keydown.enter.space.prevent="changeTab('live')"
-          >
-            {{ $t("Channel.Live.Live") }}
-          </div>
-          <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-          <div
-            v-if="visibleTabs.includes('releases')"
-            id="releasesTab"
-            class="tab"
-            role="tab"
-            :aria-selected="currentTab === 'releases'"
-            aria-controls="releasePanel"
-            :tabindex="currentTab === 'releases' ? 0 : -1"
-            :class="{ selectedTab: currentTab === 'releases' }"
-            @click="changeTab('releases')"
-            @keydown.left.right="focusTab('releases', $event)"
-            @keydown.enter.space.prevent="changeTab('releases')"
-          >
-            {{ $t("Channel.Releases.Releases") }}
-          </div>
-          <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-          <div
-            v-if="visibleTabs.includes('shows')"
-            id="showsTab"
-            class="tab"
-            role="tab"
-            :aria-selected="currentTab === 'shows'"
-            aria-controls="showsPanel"
-            :tabindex="currentTab === 'shows' ? 0 : -1"
-            :class="{ selectedTab: currentTab === 'shows' }"
-            @click="changeTab('shows')"
-            @keydown.left.right="focusTab('shows', $event)"
-            @keydown.enter.space.prevent="changeTab('shows')"
-          >
-            {{ $t("Channel.Shows.Shows") }}
-          </div>
-          <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-          <div
-            v-if="visibleTabs.includes('podcasts')"
-            id="podcastsTab"
-            class="tab"
-            role="tab"
-            :aria-selected="currentTab === 'podcasts'"
-            aria-controls="podcastPanel"
-            :tabindex="currentTab === 'podcasts' ? 0 : -1"
-            :class="{ selectedTab: currentTab === 'podcasts' }"
-            @click="changeTab('podcasts')"
-            @keydown.left.right="focusTab('podcasts', $event)"
-            @keydown.enter.space.prevent="changeTab('podcasts')"
-          >
-            {{ $t("Channel.Podcasts.Podcasts") }}
-          </div>
-          <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-          <div
-            v-if="visibleTabs.includes('courses')"
-            id="coursesTab"
-            class="tab"
-            role="tab"
-            :aria-selected="currentTab === 'courses'"
-            aria-controls="coursesPanel"
-            :tabindex="currentTab === 'courses' ? 0 : -1"
-            :class="{ selectedTab: currentTab === 'courses' }"
-            @click="changeTab('courses')"
-            @keydown.left.right="focusTab('courses', $event)"
-            @keydown.enter.space.prevent="changeTab('courses')"
-          >
-            {{ $t("Channel.Courses.Courses") }}
-          </div>
-          <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-          <div
             v-if="visibleTabs.includes('playlists')"
             id="playlistsTab"
             class="tab"
@@ -218,22 +106,6 @@
             @keydown.enter.space.prevent="changeTab('playlists')"
           >
             {{ $t("Channel.Playlists.Playlists") }}
-          </div>
-          <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-          <div
-            v-if="visibleTabs.includes('community')"
-            id="communityTab"
-            class="tab"
-            role="tab"
-            :aria-selected="currentTab === 'community'"
-            aria-controls="communityPanel"
-            :tabindex="currentTab === 'community' ? 0 : -1"
-            :class="{ selectedTab: currentTab === 'community' }"
-            @click="changeTab('community')"
-            @keydown.left.right="focusTab('community', $event)"
-            @keydown.enter.space.prevent="changeTab('community')"
-          >
-            {{ $t("Global.Posts") }}
           </div>
           <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
           <div
@@ -280,6 +152,7 @@ import FtInput from '../FtInput/FtInput.vue'
 
 import store from '../../store/index'
 
+import { fixUrl } from '../../helpers/api/bilibili'
 import { ctrlFHandler, formatSubscriberCount } from '../../helpers/utils'
 
 const props = defineProps({
@@ -350,8 +223,16 @@ const hideUnsubscribeButton = computed(() => {
   return store.getters.getHideUnsubscribeButton
 })
 
+const normalizedBannerUrl = computed(() => {
+  return props.bannerUrl ? fixUrl(props.bannerUrl) : ''
+})
+
+const normalizedThumbnailUrl = computed(() => {
+  return props.thumbnailUrl ? fixUrl(props.thumbnailUrl) : ''
+})
+
 const formattedSubCount = computed(() => {
-  if (hideChannelSubscriptions.value) {
+  if (hideChannelSubscriptions.value || props.subCount === null) {
     return null
   }
   return formatSubscriberCount(props.subCount)
@@ -380,6 +261,9 @@ function focusTab(currentTab, event) {
   event.preventDefault()
 
   const visibleTabs = props.visibleTabs
+  if (visibleTabs.length === 0) {
+    return
+  }
 
   const index = visibleTabs.indexOf(currentTab)
 
@@ -388,7 +272,7 @@ function focusTab(currentTab, event) {
     ? visibleTabs[(index > 0 ? index : visibleTabs.length) - 1]
     : visibleTabs[(index + 1) % visibleTabs.length]
 
-  document.getElementById(`${tab}Tab`).focus()
+  document.getElementById(`${tab}Tab`)?.focus()
   store.dispatch('showOutlines')
 }
 

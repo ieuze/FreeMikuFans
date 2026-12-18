@@ -82,7 +82,7 @@
       >
         <FtFlexBox>
           <FtButton
-            label="Load More"
+            :label="$t('Search Filters.Fetch more results')"
             background-color="var(--primary-color)"
             text-color="var(--text-with-main-color)"
             @click="increaseLimit"
@@ -336,7 +336,7 @@ function filterPlaylist() {
       if (
         findMatchingVideos &&
         playlist.videos.some((v) => {
-          return v.author?.toLowerCase().includes(lowerCaseQuery_) || v.title.toLowerCase().includes(lowerCaseQuery_)
+          return v.author?.toLowerCase().includes(lowerCaseQuery_) || v.title?.toLowerCase().includes(lowerCaseQuery_)
         })
       ) {
         return true

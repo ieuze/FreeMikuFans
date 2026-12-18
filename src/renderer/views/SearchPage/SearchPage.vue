@@ -16,8 +16,63 @@
         {{ t("Search Filters.Search Results") }}
       </h2>
       <FtElementList
-        :data="shownResults"
+        v-if="standardResults.length > 0"
+        :data="standardResults"
       />
+      <div
+        v-if="bangumiResults.length > 0"
+        class="bangumiList"
+      >
+        <div
+          v-for="item in bangumiResults"
+          :key="item.id || item.seasonId || item.mediaId || item.title"
+          class="bangumiCard"
+        >
+          <div class="bangumiCoverWrapper">
+            <img
+              v-if="item.cover || item.videoThumbnails?.[0]?.url"
+              class="bangumiCover"
+              :src="fixUrl(item.cover || item.videoThumbnails[0].url)"
+              alt=""
+              loading="lazy"
+            >
+            <FontAwesomeIcon
+              v-else
+              :icon="['fas', 'tv']"
+              class="bangumiCoverPlaceholder"
+            />
+          </div>
+          <div class="bangumiInfo">
+            <h3
+              class="bangumiTitle"
+              dir="auto"
+            >
+              {{ item.title }}
+            </h3>
+            <p
+              v-if="getBangumiMeta(item).length > 0"
+              class="bangumiMeta"
+              dir="auto"
+            >
+              {{ getBangumiMeta(item).join(' • ') }}
+            </p>
+            <p
+              v-if="item.description"
+              class="bangumiDescription"
+              dir="auto"
+            >
+              {{ item.description }}
+            </p>
+            <div class="bangumiActions">
+              <FtButton
+                :icon="['fas', 'external-link-alt']"
+                :label="t('Share.Open in Bilibili')"
+                @click="openBangumi(item)"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
       <FtFlexBox
         v-if="shownResults.length === 0"
       >
@@ -26,7 +81,7 @@
         </p>
       </FtFlexBox>
       <FtAutoLoadNextPageWrapper
-        v-if="!isNextPageLoading && nextPagePossible"
+        v-if="!isNextPageLoading && hasMoreResults"
         :enabled="lastSearchHasSomeValidResults"
         @load-next-page="nextPage"
       >
@@ -55,21 +110,17 @@ import FtCard from '../../components/ft-card/ft-card.vue'
 import FtElementList from '../../components/FtElementList/FtElementList.vue'
 import FtAutoLoadNextPageWrapper from '../../components/FtAutoLoadNextPageWrapper.vue'
 import FtFlexBox from '../../components/ft-flex-box/ft-flex-box.vue'
+import FtButton from '../../components/FtButton/FtButton.vue'
 
 import store from '../../store'
 
 import {
   copyToClipboard,
+  openExternalLink,
   searchFiltersMatch,
   showToast,
 } from '../../helpers/utils'
-import {
-  extractLocalCacheableSearchContinuation,
-  getLocalSearchContinuation,
-  getLocalSearchResults
-} from '../../helpers/api/local'
-import { getInvidiousSearchResults } from '../../helpers/api/invidious'
-import { searchBilibili } from '../../helpers/api/bilibili'
+import { fixUrl, searchBilibili } from '../../helpers/api/bilibili'
 import { SEARCH_CHAR_LIMIT } from '../../../constants'
 
 const { t } = useI18n()
@@ -77,15 +128,15 @@ const route = useRoute()
 
 const isLoading = ref(false)
 const isNextPageLoading = ref(false)
-const apiUsed = ref('local')
-const searchSettings = ref({})
+const searchSettings = ref({
+  prioritize: 'totalrank',
+  type: 'video',
+  duration: '0',
+})
 const searchPage = ref(1)
-/** @type {import('vue').ShallowRef<import('youtubei.js').YT.Search | string | null>} */
-const nextPageRef = shallowRef(null)
+const hasMoreResults = ref(false)
 const shownResults = shallowRef([])
 const lastSearchHasSomeValidResults = ref(true)
-// Only used for Invidious
-const lastSearchHasSomeRawResults = ref(true)
 
 const query = ref('')
 const processedQuery = computed(() => query.value.trim())
@@ -93,44 +144,39 @@ const processedQuery = computed(() => query.value.trim())
 /** @type {import('vue').ComputedRef<any[]>} */
 const sessionSearchHistory = computed(() => store.getters.getSessionSearchHistory)
 
-/** @type {import('vue').ComputedRef<'local' | 'invidious' | 'bilibili'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => store.getters.getBackendFallback)
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const showFamilyFriendlyOnly = computed(() => store.getters.getShowFamilyFriendlyOnly)
-
 /** @type {import('vue').ComputedRef<boolean>} */
 const rememberSearchHistory = computed(() => store.getters.getRememberSearchHistory)
 
-/** @type {import('vue').ComputedRef<boolean>} */
-const nextPagePossible = computed(() => {
-  if (apiUsed.value === 'local') { return nextPageRef.value != null }
-
-  return lastSearchHasSomeRawResults.value
+const standardResults = computed(() => {
+  return shownResults.value.filter((item) => item?.type !== 'bangumi')
 })
 
+const bangumiResults = computed(() => {
+  return shownResults.value.filter((item) => item?.type === 'bangumi')
+})
+
+/**
+ * @param {import('vue-router').LocationQuery} routeQuery
+ */
+function buildSearchSettings(routeQuery) {
+  return {
+    prioritize: routeQuery.prioritize || routeQuery.sortBy || 'totalrank',
+    type: routeQuery.type || 'video',
+    duration: routeQuery.duration || '0',
+  }
+}
+
 watch(route, () => {
-  const query_ = route.params.query.trim()
-  let features = route.query.features
-  // if page gets refreshed and there's only one feature then it will be a string
-  if (typeof features === 'string') {
-    features = [features]
+  if (!route.path.startsWith('/search/') || route.params.query == null) {
+    return
   }
-  const searchSettings = {
-    prioritize: route.query.prioritize,
-    time: route.query.time,
-    type: route.query.type,
-    duration: route.query.duration,
-    features: features ?? [],
-  }
+
+  const query_ = String(route.params.query).trim()
+  const nextSettings = buildSearchSettings(route.query)
 
   const payload = {
     query: query_,
-    options: {},
-    searchSettings: searchSettings
+    searchSettings: nextSettings
   }
 
   query.value = query_
@@ -140,26 +186,13 @@ watch(route, () => {
 }, { deep: true })
 
 onMounted(() => {
-  query.value = route.params.query
+  query.value = String(route.params.query ?? '')
   store.commit('setAppTitle', processedQuery.value)
 
-  let features = route.query.features
-  // if page gets refreshed and there's only one feature then it will be a string
-  if (typeof features === 'string') {
-    features = [features]
-  }
-
-  searchSettings.value = {
-    prioritize: route.query.prioritize,
-    time: route.query.time,
-    type: route.query.type,
-    duration: route.query.duration,
-    features: features ?? [],
-  }
+  searchSettings.value = buildSearchSettings(route.query)
 
   const payload = {
     query: processedQuery.value,
-    options: {},
     searchSettings: searchSettings.value
   }
 
@@ -187,24 +220,11 @@ function checkSearchCache(payload) {
   })
 
   if (sameSearch.length > 0) {
-    // No loading effect needed here, only rendered result update
     replaceShownResults(sameSearch[0])
   } else {
-    // Show loading effect coz there will be network request(s)
     isLoading.value = true
     searchSettings.value = payload.searchSettings
-
-    switch (backendPreference.value) {
-      case 'local':
-        performSearchLocal(payload)
-        break
-      case 'invidious':
-        performSearchInvidious(payload, { resetSearchPage: true })
-        break
-      case 'bilibili':
-        performSearchBilibili(payload, { resetSearchPage: true })
-        break
-    }
+    performSearchBilibili(payload, { resetSearchPage: true })
   }
 
   if (rememberSearchHistory.value) {
@@ -212,169 +232,10 @@ function checkSearchCache(payload) {
   }
 }
 
-async function performSearchLocal(payload) {
-  isLoading.value = true
-
-  try {
-    const { results, continuationData, validResultsCount } = await getLocalSearchResults(
-      payload.query,
-      payload.searchSettings,
-      showFamilyFriendlyOnly.value
-    )
-
-    apiUsed.value = 'local'
-
-    shownResults.value = results
-    nextPageRef.value = continuationData
-    lastSearchHasSomeValidResults.value = validResultsCount > 0
-    if (validResultsCount === 0 && shownResults.value.length > 0) {
-      showToast(t('Search Filters.There are no more results for this search'))
-    }
-
-    isLoading.value = false
-
-    const historyPayload = {
-      query: payload.query,
-      data: shownResults.value,
-      searchSettings: searchSettings.value,
-      nextPageRef: nextPageRef.value ? extractLocalCacheableSearchContinuation(nextPageRef.value) : null,
-      apiUsed: apiUsed.value,
-      lastSearchHasSomeValidResults: lastSearchHasSomeValidResults.value,
-    }
-
-    store.commit('addToSessionSearchHistory', historyPayload)
-
-    updateSubscriptionDetails(results)
-  } catch (err) {
-    console.error(err)
-
-    const errorMessage = t('Local API Error (Click to copy)')
-    showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
-    })
-
-    if (backendPreference.value === 'local' && backendFallback.value) {
-      showToast(t('Falling back to Invidious API'))
-      await performSearchInvidious(payload)
-    } else {
-      isLoading.value = false
-    }
-  }
-}
-
-async function getNextpageLocal(payload) {
-  try {
-    const { results, continuationData, validResultsCount } = await getLocalSearchContinuation(payload.options.nextPageRef)
-
-    apiUsed.value = 'local'
-
-    shownResults.value = shownResults.value.concat(results)
-    nextPageRef.value = continuationData
-    lastSearchHasSomeValidResults.value = validResultsCount > 0
-
-    const historyPayload = {
-      query: payload.query,
-      data: shownResults.value,
-      searchSettings: searchSettings.value,
-      nextPageRef: nextPageRef.value ? extractLocalCacheableSearchContinuation(nextPageRef.value) : null,
-      apiUsed: apiUsed.value,
-      lastSearchHasSomeValidResults: lastSearchHasSomeValidResults.value,
-    }
-
-    store.commit('addToSessionSearchHistory', historyPayload)
-
-    updateSubscriptionDetails(results)
-
-    if (continuationData == null) {
-      showToast(t('Search Filters.There are no more results for this search'))
-    }
-  } catch (err) {
-    console.error(err)
-
-    const errorMessage = t('Local API Error (Click to copy)')
-    showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
-    })
-
-    if (backendPreference.value === 'local' && backendFallback.value) {
-      showToast(t('Falling back to Invidious API'))
-      await performSearchInvidious(payload)
-    } else {
-      isLoading.value = false
-    }
-  }
-}
-
-async function performSearchInvidious(payload, options = { resetSearchPage: false }) {
-  if (options.resetSearchPage) {
-    searchPage.value = 1
-  }
-
-  if (searchPage.value === 1) {
-    isLoading.value = true
-  }
-
-  try {
-    const {
-      results,
-      validResultsCount,
-      rawResultsCount,
-    } = await getInvidiousSearchResults(payload.query, searchPage.value, payload.searchSettings)
-    if (!results) {
-      return
-    }
-
-    apiUsed.value = 'invidious'
-
-    if (searchPage.value !== 1) {
-      shownResults.value = shownResults.value.concat(results)
-    } else {
-      shownResults.value = results
-    }
-    lastSearchHasSomeValidResults.value = validResultsCount > 0
-    lastSearchHasSomeRawResults.value = rawResultsCount > 0
-
-    isLoading.value = false
-
-    searchPage.value++
-
-    const historyPayload = {
-      query: payload.query,
-      data: shownResults.value,
-      searchSettings: searchSettings.value,
-      searchPage: searchPage.value,
-      apiUsed: apiUsed.value,
-      lastSearchHasSomeValidResults: lastSearchHasSomeValidResults.value,
-    }
-
-    store.commit('addToSessionSearchHistory', historyPayload)
-
-    updateSubscriptionDetails(results)
-
-    if (rawResultsCount === 0 && shownResults.value.length > 0) {
-      showToast(t('Search Filters.There are no more results for this search'))
-    }
-  } catch (err) {
-    console.error(err)
-
-    const errorMessage = t('Invidious API Error (Click to copy)')
-    showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
-    })
-
-    if (process.env.SUPPORTS_LOCAL_API && backendPreference.value === 'invidious' && backendFallback.value) {
-      showToast(t('Falling back to Local API'))
-      await performSearchLocal(payload)
-    } else {
-      isLoading.value = false
-      // TODO: Show toast with error message
-    }
-  }
-}
-
 async function performSearchBilibili(payload, options = { resetSearchPage: false }) {
   if (options.resetSearchPage) {
     searchPage.value = 1
+    hasMoreResults.value = false
   }
 
   if (searchPage.value === 1) {
@@ -382,85 +243,71 @@ async function performSearchBilibili(payload, options = { resetSearchPage: false
   }
 
   try {
-    const data = await searchBilibili(payload.query, searchPage.value)
+    const data = await searchBilibili(payload.query, {
+      searchType: payload.searchSettings.type || 'video',
+      order: payload.searchSettings.prioritize || 'totalrank',
+      duration: payload.searchSettings.duration || '0',
+      page: searchPage.value
+    })
 
-    const results = (data.results || []).map((item) => ({
-      type: 'video',
-      videoId: item.videoId,
-      title: item.title,
-      author: item.author,
-      authorId: item.authorId,
-      description: item.description,
-      viewCount: item.viewCount,
-      published: item.publishedText * 1000,
-      lengthSeconds: item.lengthSeconds,
-      liveNow: false,
-      isUpcoming: false,
-      videoThumbnails: item.videoThumbnails,
-    }))
-
-    apiUsed.value = 'bilibili'
+    const results = Array.isArray(data?.results) ? data.results : []
 
     if (searchPage.value !== 1) {
       shownResults.value = shownResults.value.concat(results)
     } else {
       shownResults.value = results
     }
+
     lastSearchHasSomeValidResults.value = results.length > 0
-    lastSearchHasSomeRawResults.value = results.length > 0
+    hasMoreResults.value = Boolean(data?.hasMore) && results.length > 0
 
     isLoading.value = false
 
-    searchPage.value++
+    const fetchedPage = searchPage.value
+    searchPage.value += 1
 
     const historyPayload = {
       query: payload.query,
       data: shownResults.value,
       searchSettings: searchSettings.value,
       searchPage: searchPage.value,
-      apiUsed: apiUsed.value,
+      hasMoreResults: hasMoreResults.value,
       lastSearchHasSomeValidResults: lastSearchHasSomeValidResults.value,
     }
 
     store.commit('addToSessionSearchHistory', historyPayload)
+
+    updateSubscriptionDetails(results)
+
+    if (fetchedPage > 1 && !hasMoreResults.value && shownResults.value.length > 0) {
+      showToast(t('Search Filters.There are no more results for this search'))
+    }
   } catch (err) {
     console.error(err)
 
-    const errorMessage = 'Bilibili API Error (Click to copy)'
+    const errorMessage = t('Video.Bilibili Error')
     showToast(`${errorMessage}: ${err}`, 10000, () => {
       copyToClipboard(err)
     })
 
-    if (process.env.SUPPORTS_LOCAL_API && backendFallback.value) {
-      showToast('Falling back to Local API')
-      await performSearchLocal(payload)
-    } else {
-      isLoading.value = false
-    }
+    isLoading.value = false
   }
 }
 
 async function nextPage() {
-  if (isNextPageLoading.value) return
+  if (isNextPageLoading.value || !hasMoreResults.value) {
+    return
+  }
 
   isNextPageLoading.value = true
 
   const payload = {
     query: processedQuery.value,
-    searchSettings: searchSettings.value,
-    options: {
-      nextPageRef: nextPageRef.value
-    }
+    searchSettings: searchSettings.value
   }
 
   showToast(t('Search Filters["Fetching results. Please wait"]'))
-  if (apiUsed.value === 'local') {
-    await getNextpageLocal(payload)
-  } else if (apiUsed.value === 'bilibili') {
-    await performSearchBilibili(payload)
-  } else {
-    await performSearchInvidious(payload)
-  }
+  await performSearchBilibili(payload)
 
   isNextPageLoading.value = false
 }
@@ -469,19 +316,40 @@ function replaceShownResults(history) {
   query.value = history.query
   shownResults.value = history.data
   searchSettings.value = history.searchSettings
-  apiUsed.value = history.apiUsed
-  lastSearchHasSomeValidResults.value = history.lastSearchHasSomeValidResults
+  lastSearchHasSomeValidResults.value = Boolean(history.lastSearchHasSomeValidResults)
+  hasMoreResults.value = Boolean(history.hasMoreResults)
 
-  if (history.nextPageRef != null) {
-    nextPageRef.value = history.nextPageRef
-  }
-
-  if (typeof (history.searchPage) !== 'undefined') {
+  if (typeof history.searchPage !== 'undefined') {
     searchPage.value = history.searchPage
   }
 
-  // This is kept in case there is some race condition
   isLoading.value = false
+}
+
+/**
+ * @param {any} item
+ * @returns {string[]}
+ */
+function getBangumiMeta(item) {
+  const parts = []
+  if (item.areas) {
+    parts.push(item.areas)
+  }
+  if (item.styles) {
+    parts.push(item.styles)
+  }
+  if (item.score) {
+    parts.push(String(item.score))
+  }
+  return parts
+}
+
+/**
+ * @param {any} item
+ */
+function openBangumi(item) {
+  const targetUrl = item.url || (item.seasonId ? `https://www.bilibili.com/bangumi/play/ss${item.seasonId}` : 'https://www.bilibili.com/')
+  openExternalLink(targetUrl)
 }
 
 /**
@@ -494,23 +362,17 @@ function updateSubscriptionDetails(results) {
   const channels = []
 
   for (const result of results) {
-    if (result.type !== 'channel' || !subscribedChannelIds.has(result.id ?? result.authorId)) {
+    const channelId = result?.id ?? result?.authorId
+    if (result?.type !== 'channel' || !channelId || !subscribedChannelIds.has(channelId)) {
       continue
     }
 
-    if (result.dataSource === 'local') {
-      channels.push({
-        channelId: result.id,
-        channelName: result.name,
-        channelThumbnailUrl: result.thumbnail.replace(/^\/\//, 'https://')
-      })
-    } else {
-      channels.push({
-        channelId: result.authorId,
-        channelName: result.author,
-        channelThumbnailUrl: result.authorThumbnails[0].url.replace(/^\/\//, 'https://')
-      })
-    }
+    const thumb = result.thumbnail ?? result.authorThumbnails?.[0]?.url
+    channels.push({
+      channelId,
+      channelName: result.name ?? result.author,
+      channelThumbnailUrl: thumb ? fixUrl(thumb) : undefined
+    })
   }
 
   if (channels.length === 1) {
@@ -522,3 +384,76 @@ function updateSubscriptionDetails(results) {
 </script>
 
 <style scoped src="./SearchPage.css" />
+<style scoped>
+.bangumiList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+  margin-block: 12px;
+}
+
+.bangumiCard {
+  display: flex;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 8px;
+  background-color: var(--bg-color);
+}
+
+.bangumiCoverWrapper {
+  flex: 0 0 110px;
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--side-nav-color);
+}
+
+.bangumiCover {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.bangumiCoverPlaceholder {
+  font-size: 2rem;
+  color: var(--tertiary-text-color);
+}
+
+.bangumiInfo {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+  gap: 6px;
+}
+
+.bangumiTitle {
+  margin: 0;
+  font-size: 1.05em;
+  color: var(--primary-text-color);
+}
+
+.bangumiMeta {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--tertiary-text-color);
+}
+
+.bangumiDescription {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--secondary-text-color);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.bangumiActions {
+  margin-block-start: auto;
+  padding-block-start: 6px;
+}
+</style>

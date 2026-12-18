@@ -1,35 +1,25 @@
 <template>
   <FtSettingsSection
-    :title="$t('Settings.SponsorBlock Settings.SponsorBlock Settings')"
+    :title="t('Settings.SponsorBlock Settings.SponsorBlock Settings')"
   >
+    <p class="center">
+      {{ t('Settings.SponsorBlock Settings.BilibiliSponsorBlock Description') }}
+    </p>
     <FtFlexBox class="settingsFlexStart500px">
       <FtToggleSwitch
-        :label="$t('Settings.SponsorBlock Settings.Enable SponsorBlock')"
+        :label="t('Settings.SponsorBlock Settings.Enable SponsorBlock')"
         :default-value="useSponsorBlock"
         @change="handleUpdateSponsorBlock"
       />
-      <FtToggleSwitch
-        :label="$t('Settings.SponsorBlock Settings.UseDeArrowTitles')"
-        :default-value="useDeArrowTitles"
-        :tooltip="$t('Tooltips.SponsorBlock Settings.UseDeArrowTitles')"
-        @change="handleUpdateUseDeArrowTitles"
-      />
-      <FtToggleSwitch
-        :label="$t('Settings.SponsorBlock Settings.UseDeArrowThumbnails')"
-        :default-value="useDeArrowThumbnails"
-        :tooltip="$t('Tooltips.SponsorBlock Settings.UseDeArrowThumbnails')"
-        @change="handleUpdateUseDeArrowThumbnails"
-      />
     </FtFlexBox>
     <template
-      v-if="useSponsorBlock || useDeArrowTitles || useDeArrowThumbnails"
+      v-if="useSponsorBlock"
     >
       <FtFlexBox
-        v-if="useSponsorBlock"
         class="settingsFlexStart500px"
       >
         <FtToggleSwitch
-          :label="$t('Settings.SponsorBlock Settings.Notify when sponsor segment is skipped')"
+          :label="t('Settings.SponsorBlock Settings.Notify when sponsor segment is skipped')"
           :default-value="sponsorBlockShowSkippedToast"
           @change="handleUpdateSponsorBlockShowSkippedToast"
         />
@@ -37,7 +27,7 @@
       <FtFlexBox>
         <FtInput
           ref="sponsorBlockUrlInput"
-          :placeholder="$t('Settings.SponsorBlock Settings[\'SponsorBlock API Url (Default is https://sponsor.ajay.app)\']')"
+          :placeholder="t('Settings.SponsorBlock Settings[\'SponsorBlock API Url (Default is https://bsbsb.top)\']')"
           :show-action-button="false"
           :show-label="true"
           :value="sponsorBlockUrl"
@@ -52,8 +42,8 @@
           :tag-name-placeholder="t('Settings.Distraction Free Settings.Hide Channels Placeholder')"
           :tag-list="sponsorBlockExcludedChannels"
           :tooltip="t('Settings.SponsorBlock Settings.Excluded Channels.Tooltip')"
-          :validate-tag-name="checkYoutubeChannelId"
-          :find-tag-info="findChannelTagInfoWrapper"
+          :validate-tag-name="checkBilibiliChannelId"
+          :find-tag-info="findChannelTagInfo"
           :are-channel-tags="true"
           :show-tags="sponsorBlockShowExcludedChannels"
           @invalid-name="handleInvalidChannel"
@@ -63,22 +53,7 @@
           @toggle-show-tags="handleSponsorBlockShowExcludedChannels"
         />
       </FtFlexBox>
-      <FtFlexBox
-        v-if="useDeArrowThumbnails"
-      >
-        <FtInput
-          ref="deArrowThumbnailGeneratorUrl"
-          :placeholder="$t('Settings.SponsorBlock Settings[\'DeArrow Thumbnail Generator API Url (Default is https://dearrow-thumb.ajay.app)\']')"
-          :show-action-button="false"
-          :show-label="true"
-          :value="deArrowThumbnailGeneratorUrl"
-          @blur="handleUpdateDeArrowThumbnailGeneratorUrl"
-        />
-      </FtFlexBox>
-
-      <FtFlexBox
-        v-if="useSponsorBlock"
-      >
+      <FtFlexBox>
         <FtSponsorBlockCategory
           v-for="category in CATEGORIES"
           :key="category"
@@ -103,9 +78,11 @@ import FtInputTags from './FtInputTags/FtInputTags.vue'
 import store from '../store/index'
 
 import { showToast } from '../helpers/utils'
-import { checkYoutubeChannelId, findChannelTagInfo } from '../helpers/channels.js'
+import { checkBilibiliChannelId, findChannelTagInfo } from '../helpers/channels.js'
 
 const { t } = useI18n()
+
+const DEFAULT_SPONSORBLOCK_URL = 'https://bsbsb.top'
 
 const CATEGORIES = [
   'sponsor',
@@ -124,39 +101,18 @@ const sponsorBlockExcludedChannelsDisabled = ref(false)
 const useSponsorBlock = computed(() => store.getters.getUseSponsorBlock)
 
 /** @type {import('vue').ComputedRef<string>} */
-const sponsorBlockUrl = computed(() => store.getters.getSponsorBlockUrl)
+const sponsorBlockUrl = computed(() => store.getters.getSponsorBlockUrl || DEFAULT_SPONSORBLOCK_URL)
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const sponsorBlockShowSkippedToast = computed(() => store.getters.getSponsorBlockShowSkippedToast)
 
-/** @type {import('vue').ComputedRef<boolean>} */
-const useDeArrowTitles = computed(() => store.getters.getUseDeArrowTitles)
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const useDeArrowThumbnails = computed(() => store.getters.getUseDeArrowThumbnails)
-
-/** @type {import('vue').ComputedRef<string>} */
-const deArrowThumbnailGeneratorUrl = computed(() => store.getters.getDeArrowThumbnailGeneratorUrl)
-
 const sponsorBlockUrlInputRef = useTemplateRef('sponsorBlockUrlInput')
-const deArrowThumbnailGeneratorUrlRef = useTemplateRef('deArrowThumbnailGeneratorUrl')
 
 /** @type {import('vue').ComputedRef<any[]>} */
 const sponsorBlockExcludedChannels = computed(() => JSON.parse(store.getters.getSponsorBlockExcludedChannels))
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const sponsorBlockShowExcludedChannels = computed(() => store.getters.getSponsorBlockShowExcludedChannels)
-
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => store.getters.getBackendFallback)
-
-const backendOptions = computed(() => ({
-  preference: backendPreference.value,
-  fallback: backendFallback.value
-}))
 
 onMounted(() => {
   verifySponsorBlockExcludedChannels()
@@ -183,20 +139,6 @@ function handleUpdateSponsorBlock(value) {
 /**
  * @param {boolean} value
  */
-function handleUpdateUseDeArrowTitles(value) {
-  store.dispatch('updateUseDeArrowTitles', value)
-}
-
-/**
- * @param {boolean} value
- */
-function handleUpdateUseDeArrowThumbnails(value) {
-  store.dispatch('updateUseDeArrowThumbnails', value)
-}
-
-/**
- * @param {boolean} value
- */
 function handleUpdateSponsorBlockShowSkippedToast(value) {
   store.dispatch('updateSponsorBlockShowSkippedToast', value)
 }
@@ -205,23 +147,11 @@ function handleUpdateSponsorBlockShowSkippedToast(value) {
  * @param {string} value
  */
 function handleUpdateSponsorBlockUrl(value) {
-  const cleanValue = cleanupUrl(value)
+  const cleanValue = cleanupUrl(value.trim()) || DEFAULT_SPONSORBLOCK_URL
   store.dispatch('updateSponsorBlockUrl', cleanValue)
 
   if (cleanValue !== value) {
     sponsorBlockUrlInputRef.value?.setText(cleanValue)
-  }
-}
-
-/**
- * @param {string} value
- */
-function handleUpdateDeArrowThumbnailGeneratorUrl(value) {
-  const cleanValue = cleanupUrl(value)
-  store.dispatch('updateDeArrowThumbnailGeneratorUrl', cleanValue)
-
-  if (cleanValue !== value) {
-    deArrowThumbnailGeneratorUrlRef.value?.setText(cleanValue)
   }
 }
 
@@ -246,13 +176,6 @@ function cleanupUrl(url) {
     .replace(/\/api$/, '')
 }
 
-/**
- * @param {string} text
- */
-async function findChannelTagInfoWrapper(text) {
-  return await findChannelTagInfo(text, backendOptions.value)
-}
-
 async function verifySponsorBlockExcludedChannels() {
   const excludedChannelsCpy = [...sponsorBlockExcludedChannels.value]
 
@@ -262,11 +185,11 @@ async function verifySponsorBlockExcludedChannels() {
     // if channel has been processed and confirmed as non existent, skip
     if (tag.invalid) continue
 
-    // process if no preferred name and is possibly a YouTube ID
-    if ((tag.preferredName === '' || !tag.icon) && checkYoutubeChannelId(tag.name)) {
+    // process if no preferred name and is a valid Bilibili mid
+    if ((tag.preferredName === '' || !tag.icon) && checkBilibiliChannelId(tag.name)) {
       sponsorBlockExcludedChannelsDisabled.value = true
 
-      const { preferredName, icon, iconHref, invalidId } = await findChannelTagInfoWrapper(tag.name)
+      const { preferredName, icon, iconHref, invalidId } = await findChannelTagInfo(tag.name)
       if (invalidId) {
         excludedChannelsCpy[i] = { name: tag.name, invalid: invalidId }
       } else {
@@ -280,5 +203,4 @@ async function verifySponsorBlockExcludedChannels() {
 
   sponsorBlockExcludedChannelsDisabled.value = false
 }
-
 </script>

@@ -17,63 +17,25 @@
       >
         <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
         <div
-          ref="gamingTab"
+          v-for="(tab, index) in trendingTabs"
+          :key="tab.rid"
+          ref="tabElements"
           class="tab"
           role="tab"
-          :aria-selected="currentTab === 'gaming'"
+          :aria-selected="currentTab === tab.rid"
           aria-controls="trendingPanel"
-          :tabindex="currentTab === 'gaming' ? 0 : -1"
-          :class="{ selectedTab: currentTab === 'gaming' }"
-          @click="changeTab('gaming')"
-          @keydown.space.enter.prevent="changeTab('gaming')"
-          @keydown.left="focusTab('podcasts', $event)"
-          @keydown.right="focusTab('sports', $event)"
+          :tabindex="currentTab === tab.rid ? 0 : -1"
+          :class="{ selectedTab: currentTab === tab.rid }"
+          @click="changeTab(tab.rid)"
+          @keydown.space.enter.prevent="changeTab(tab.rid)"
+          @keydown.left="focusTabByOffset(index, -1, $event)"
+          @keydown.right="focusTabByOffset(index, 1, $event)"
         >
           <FontAwesomeIcon
-            :icon="['fas', 'gamepad']"
+            :icon="tab.icon"
             class="trendingIcon"
           />
-          {{ $t("Trending.Gaming") }}
-        </div>
-        <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-        <div
-          ref="sportsTab"
-          class="tab"
-          role="tab"
-          :aria-selected="currentTab === 'sports'"
-          aria-controls="trendingPanel"
-          :tabindex="currentTab === 'sports' ? 0 : -1"
-          :class="{ selectedTab: currentTab === 'sports' }"
-          @click="changeTab('sports')"
-          @keydown.space.enter.prevent="changeTab('sports')"
-          @keydown.left="focusTab('gaming', $event)"
-          @keydown.right="focusTab('podcasts', $event)"
-        >
-          <FontAwesomeIcon
-            :icon="['fas', 'trophy']"
-            class="trendingIcon"
-          />
-          {{ t("Trending.Sports") }}
-        </div>
-        <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -->
-        <div
-          ref="podcastsTab"
-          class="tab"
-          role="tab"
-          :aria-selected="currentTab === 'podcasts'"
-          aria-controls="trendingPanel"
-          :tabindex="currentTab === 'podcasts' ? 0 : -1"
-          :class="{ selectedTab: currentTab === 'podcasts' }"
-          @click="changeTab('podcasts')"
-          @keydown.space.enter.prevent="changeTab('podcasts')"
-          @keydown.left="focusTab('sports', $event)"
-          @keydown.right="focusTab('gaming', $event)"
-        >
-          <FontAwesomeIcon
-            :icon="['fas', 'podcast']"
-            class="trendingIcon"
-          />
-          {{ t("Channel.Podcasts.Podcasts") }}
+          {{ tab.label }}
         </div>
       </FtFlexBox>
       <div
@@ -81,7 +43,7 @@
         role="tabpanel"
       >
         <FtLoader
-          v-if="isLoading[currentTab]"
+          v-if="isCurrentTabLoading"
         />
         <FtElementList
           v-else
@@ -90,7 +52,7 @@
       </div>
     </FtCard>
     <FtRefreshWidget
-      :disable-refresh="isLoading[currentTab]"
+      :disable-refresh="isCurrentTabLoading"
       :last-refresh-timestamp="lastTrendingRefreshTimestamp"
       :title="$t('Trending.Trending')"
       @click="getTrendingInfo(true)"
@@ -112,130 +74,130 @@ import FtRefreshWidget from '../../components/FtRefreshWidget/FtRefreshWidget.vu
 import store from '../../store/index'
 
 import { copyToClipboard, getRelativeTimeFromDate, showToast } from '../../helpers/utils'
-import { getLocalTrending } from '../../helpers/api/local'
+import { getBilibiliRanking } from '../../helpers/api/bilibili'
 import { KeyboardShortcuts } from '../../../constants'
 
 const { t } = useI18n()
 
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => {
-  return store.getters.getBackendPreference
-})
+const trendingTabs = computed(() => [
+  { rid: 0, label: t('Trending.All'), icon: ['fas', 'fire'] },
+  { rid: 3, label: t('Trending.Music'), icon: ['fas', 'music'] },
+  { rid: 1, label: t('Trending.Anime'), icon: ['fas', 'tv'] },
+  { rid: 4, label: t('Trending.Gaming'), icon: ['fas', 'gamepad'] },
+  { rid: 36, label: t('Trending.Knowledge'), icon: ['fas', 'graduation-cap'] },
+  { rid: 188, label: t('Trending.Tech'), icon: ['fas', 'display'] },
+  { rid: 160, label: t('Trending.Life'), icon: ['fas', 'heart'] },
+  { rid: 129, label: t('Trending.Dance'), icon: ['fas', 'circle-play'] },
+  { rid: 181, label: t('Trending.Movies'), icon: ['fas', 'film'] },
+  { rid: 5, label: t('Trending.Entertainment'), icon: ['fas', 'clapperboard'] },
+])
 
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => {
-  return store.getters.getBackendFallback
-})
-
-const lastTrendingRefreshTimestamp = computed(() => {
-  return getRelativeTimeFromDate(store.getters.getLastTrendingRefreshTimestamp[currentTab.value], true)
-})
-
-/** @type {import('vue').ComputedRef<string>} */
-const region = computed(() => {
-  return store.getters.getRegion.toUpperCase()
-})
-
-/** @type {import('vue').ComputedRef<{ gaming: any[] | null, sports: any[] | null, podcasts: any[] | null }>} */
-const trendingCache = computed(() => {
-  return store.getters.getTrendingCache
-})
-
-const isLoading = ref({ gaming: false, sports: false, podcasts: false })
+/** @type {import('vue').Ref<number>} */
+const currentTab = ref(0)
+const isLoading = ref({})
 const shownResults = shallowRef([])
 
-/** @type {import('vue').Ref<'gaming' | 'sports' | 'podcasts'>} */
-const currentTab = ref('gaming')
+const isCurrentTabLoading = computed(() => Boolean(isLoading.value[currentTab.value]))
 
-const cacheEntry = trendingCache.value[currentTab.value]
+const lastTrendingRefreshTimestamp = computed(() => {
+  const ts = store.getters.getLastTrendingRefreshTimestamp?.[currentTab.value]
+  return ts ? getRelativeTimeFromDate(ts, true) : ''
+})
 
-if (cacheEntry && cacheEntry.length > 0) {
-  shownResults.value = cacheEntry
+/** @type {import('vue').ComputedRef<Record<number, any[] | null>>} */
+const trendingCache = computed(() => {
+  return store.getters.getTrendingCache || {}
+})
+
+const initialCacheEntry = trendingCache.value[currentTab.value]
+if (initialCacheEntry && initialCacheEntry.length > 0) {
+  shownResults.value = initialCacheEntry
 } else {
   onMounted(() => {
     getTrendingInfo()
   })
 }
 
-function getTrendingInfo(refresh = false) {
+async function getTrendingInfo(refresh = false) {
+  const targetRid = currentTab.value
+
   if (refresh) {
-    store.commit('clearTrendingCache', currentTab.value)
+    store.commit('clearTrendingCache', targetRid)
   }
 
-  if (process.env.SUPPORTS_LOCAL_API && (backendFallback.value || backendPreference.value === 'local')) {
-    getTrendingInfoLocal()
-  }
-
-  store.commit('setLastTrendingRefreshTimestamp', { page: currentTab.value, timestamp: new Date() })
-}
-
-async function getTrendingInfoLocal() {
-  isLoading.value[currentTab.value] = true
+  isLoading.value = { ...isLoading.value, [targetRid]: true }
 
   try {
-    const results = await getLocalTrending(region.value, currentTab.value)
+    const results = await getBilibiliRanking(targetRid)
+    const normalizedResults = Array.isArray(results) ? results : []
 
-    shownResults.value = results
-    isLoading.value[currentTab.value] = false
+    store.commit('setTrendingCache', { value: normalizedResults, page: targetRid })
+    store.commit('setLastTrendingRefreshTimestamp', { page: targetRid, timestamp: new Date() })
 
-    store.commit('setTrendingCache', { value: results, page: currentTab.value })
-    nextTick(() => {
-      focusTab(currentTab.value)
-    })
+    if (currentTab.value === targetRid) {
+      shownResults.value = normalizedResults
+      nextTick(() => {
+        if (document.activeElement === document.body || document.activeElement?.getAttribute('role') === 'tab') {
+          focusTab(targetRid)
+        }
+      })
+    }
   } catch (error) {
     console.error(error)
-    const errorMessage = t('Local API Error (Click to copy)')
+    const errorMessage = t('Video.Bilibili Error')
     showToast(`${errorMessage}: ${error}`, 10000, () => {
       copyToClipboard(error)
     })
-    isLoading.value[currentTab.value] = false
+  } finally {
+    isLoading.value = { ...isLoading.value, [targetRid]: false }
   }
 }
 
-const gamingTab = useTemplateRef('gamingTab')
-const sportsTab = useTemplateRef('sportsTab')
-const podcastsTab = useTemplateRef('podcastsTab')
+const tabElements = useTemplateRef('tabElements')
 
 /**
- * @param {'gaming' | 'sports' | 'podcasts'} tab
- * @param {KeyboardEvent | undefined} event
+ * @param {number} rid
  */
-function focusTab(tab, event = undefined) {
-  if (event) {
-    if (event.altKey) { return }
-
-    event.preventDefault()
-    store.dispatch('showOutlines')
-  }
-
-  switch (tab) {
-    case 'gaming':
-      gamingTab.value?.focus()
-      break
-    case 'sports':
-      sportsTab.value?.focus()
-      break
-    case 'podcasts':
-      podcastsTab.value?.focus()
-      break
+function focusTab(rid) {
+  const index = trendingTabs.value.findIndex((tab) => tab.rid === rid)
+  if (index !== -1) {
+    tabElements.value?.[index]?.focus()
   }
 }
 
 /**
- * @param {'gaming' | 'sports' | 'podcasts'} tab
+ * @param {number} index
+ * @param {number} offset
+ * @param {KeyboardEvent} event
  */
-function changeTab(tab) {
-  if (tab === currentTab.value) {
+function focusTabByOffset(index, offset, event) {
+  if (event.altKey) {
     return
   }
 
-  currentTab.value = tab
+  event.preventDefault()
+  store.dispatch('showOutlines')
 
-  const cacheEntry = trendingCache.value[currentTab.value]
+  const total = trendingTabs.value.length
+  const nextIndex = (index + offset + total) % total
+  tabElements.value?.[nextIndex]?.focus()
+}
 
+/**
+ * @param {number} rid
+ */
+function changeTab(rid) {
+  if (rid === currentTab.value) {
+    return
+  }
+
+  currentTab.value = rid
+
+  const cacheEntry = trendingCache.value[rid]
   if (cacheEntry && cacheEntry.length > 0) {
     shownResults.value = cacheEntry
   } else {
+    shownResults.value = []
     getTrendingInfo()
   }
 }
@@ -255,7 +217,7 @@ function keyboardShortcutHandler(event) {
   switch (event.key.toLowerCase()) {
     case 'f5':
     case KeyboardShortcuts.APP.SITUATIONAL.REFRESH:
-      if (!isLoading.value[currentTab.value]) {
+      if (!isCurrentTabLoading.value) {
         getTrendingInfo(true)
       }
       break
@@ -272,3 +234,17 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped src="./Trending.css" />
+<style scoped>
+.trendingInfoTabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+.tab {
+  padding: 10px 14px;
+  font-size: 1em;
+  white-space: nowrap;
+}
+</style>

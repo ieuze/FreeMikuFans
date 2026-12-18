@@ -1,5 +1,7 @@
 import store from '../store/index'
 
+const DEFAULT_BSB_URL = 'https://bsbsb.top'
+
 async function getVideoHash(videoId) {
   const videoIdBuffer = new TextEncoder().encode(videoId)
 
@@ -15,25 +17,29 @@ async function getVideoHash(videoId) {
  */
 
 /**
- * @param {string} videoId
+ * Fetch skip segments from BilibiliSponsorBlock (`https://bsbsb.top` by default).
+ * Supports passing optional `cid` for multi-P Bilibili videos.
+ * @param {string} videoId Bilibili BV ID
  * @param {SponsorBlockCategory[]} categories
+ * @param {number | string | null} [cid]
  * @returns {Promise<{
  *   UUID: string,
  *   actionType: string,
  *   category: SponsorBlockCategory,
  *   description: string,
  *   locked: 1|0,
- *   segment: [
- *     number,
- *     number
- *   ],
+ *   segment: [number, number],
  *   videoDuration: number,
  *   votes: number
  * }[]>}
  */
-export async function sponsorBlockSkipSegments(videoId, categories) {
+export async function sponsorBlockSkipSegments(videoId, categories, cid = null) {
   const videoIdHashPrefix = await getVideoHash(videoId)
-  const requestUrl = `${store.getters.getSponsorBlockUrl}/api/skipSegments/${videoIdHashPrefix}?categories=${JSON.stringify(categories)}`
+  const baseUrl = (store.getters.getSponsorBlockUrl || DEFAULT_BSB_URL).replace(/\/+$/, '')
+  let requestUrl = `${baseUrl}/api/skipSegments/${videoIdHashPrefix}?categories=${encodeURIComponent(JSON.stringify(categories))}`
+  if (cid != null && cid !== '') {
+    requestUrl += `&cid=${encodeURIComponent(String(cid))}`
+  }
 
   try {
     const response = await fetch(requestUrl)
@@ -43,66 +49,28 @@ export async function sponsorBlockSkipSegments(videoId, categories) {
       return []
     }
 
-    // Sometimes the sponsor block server goes down or returns other errors
+    // Sometimes the BilibiliSponsorBlock server goes down or returns other errors
     if (!response.ok) {
       throw new Error(await response.text())
     }
 
     const json = await response.json()
+    if (!Array.isArray(json)) {
+      return []
+    }
 
     const emptyArray = []
-    return json
-      .flatMap((result) => result.videoID === videoId ? result.segments : emptyArray)
+    return json.flatMap((result) => {
+      if (result.videoID !== videoId) {
+        return emptyArray
+      }
+      if (cid != null && cid !== '' && result.cid != null && String(result.cid) !== String(cid)) {
+        return emptyArray
+      }
+      return Array.isArray(result.segments) ? result.segments : emptyArray
+    })
   } catch (error) {
-    console.error('failed to fetch SponsorBlock segments', requestUrl, error)
-    throw error
-  }
-}
-
-export async function deArrowData(videoId) {
-  const videoIdHashPrefix = await getVideoHash(videoId)
-  const requestUrl = `${store.getters.getSponsorBlockUrl}/api/branding/${videoIdHashPrefix}`
-
-  try {
-    const response = await fetch(requestUrl)
-
-    // 404 means that there are no segments registered for the video
-    if (response.status === 404) {
-      return undefined
-    }
-
-    const json = await response.json()
-    return json[videoId] ?? undefined
-  } catch (error) {
-    console.error('failed to fetch DeArrow data', requestUrl, error)
-    throw error
-  }
-}
-
-export async function deArrowThumbnail(videoId, timestamp) {
-  let requestUrl = `${store.getters.getDeArrowThumbnailGeneratorUrl}/api/v1/getThumbnail?videoID=` + videoId
-  if (timestamp != null) {
-    requestUrl += `&time=${timestamp}`
-  }
-
-  try {
-    const response = await fetch(requestUrl)
-
-    // 204 means that there are no thumbnails found for the video
-    if (response.status === 204) {
-      return undefined
-    }
-
-    if (response.ok) {
-      return response.url
-    }
-
-    // this usually means that a thumbnail was not generated on the server yet so we'll log the error but otherwise ignore it.
-    const json = await response.json()
-    console.error(json)
-    return undefined
-  } catch (error) {
-    console.error('failed to fetch DeArrow data', requestUrl, error)
+    console.error('failed to fetch BilibiliSponsorBlock segments', requestUrl, error)
     throw error
   }
 }

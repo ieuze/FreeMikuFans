@@ -53,13 +53,12 @@
       <FtComment
         v-for="(comment, index) in commentData"
         :id="'comment' + index"
-        :key="comment.id"
+        :key="comment.rpidStr || comment.id"
         :comment="comment"
+        :aid="resolvedAid"
+        :channel-id="channelId"
         :channel-name="channelName"
         :channel-thumbnail="channelThumbnail"
-        :autoload-this-reply-level="false"
-        :can-fallback-to-invidious="canFallbackToInvidious"
-        :get-invidious-comment-replies="getInvidiousCommentReplies"
         @timestamp-event="onTimestamp"
       />
     </div>
@@ -71,12 +70,6 @@
         class="noCommentMsg"
       >
         {{ $t("Comments.Comments are turned off") }}
-      </h3>
-      <h3
-        v-else-if="isPostComments"
-        class="noCommentMsg"
-      >
-        {{ $t("Comments.There are no comments available for this post") }}
       </h3>
       <h3
         v-else
@@ -96,7 +89,7 @@
       {{ $t("Comments.Load More Comments") }}
     </h4>
     <FtLoader
-      v-if="isLoading"
+      v-if="isLoading || isMoreCommentsLoading"
     />
     <div
       v-observe-visibility="observeVisibilityOptions"
@@ -109,7 +102,8 @@
 </template>
 
 <script setup>
-import { computed, ref, shallowRef } from 'vue'
+import autolinker from 'autolinker'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ObserveVisibility as vObserveVisibility } from 'vue-observe-visibility'
 
@@ -121,14 +115,7 @@ import FtSelect from '../FtSelect/FtSelect.vue'
 import store from '../../store/index'
 
 import { copyToClipboard, showToast, getRelativeTimeFromDate } from '../../helpers/utils'
-import { getLocalCommunityPostComments, getLocalComments, parseLocalComment } from '../../helpers/api/local'
-import {
-  getInvidiousCommunityPostCommentReplies,
-  getInvidiousCommunityPostComments,
-  invidiousGetCommentReplies,
-  invidiousGetComments
-} from '../../helpers/api/invidious'
-import { getBilibiliComments } from '../../helpers/api/bilibili'
+import { bv2av, getBilibiliComments } from '../../helpers/api/bilibili'
 
 const { t } = useI18n()
 
@@ -136,6 +123,14 @@ const props = defineProps({
   id: {
     type: String,
     required: true
+  },
+  aid: {
+    type: [Number, String],
+    default: null
+  },
+  channelId: {
+    type: String,
+    default: ''
   },
   channelName: {
     type: String,
@@ -149,14 +144,6 @@ const props = defineProps({
     type: Boolean,
     required: true
   },
-  isPostComments: {
-    type: Boolean,
-    default: false,
-  },
-  postAuthorId: {
-    type: String,
-    default: null
-  },
   showSortBy: {
     type: Boolean,
     default: true,
@@ -164,6 +151,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['timestamp-event'])
+
 /**
  * @param {number} timestamp
  */
@@ -175,27 +163,27 @@ const isLoading = ref(false)
 const isMoreCommentsLoading = ref(false)
 const showComments = ref(false)
 const areCommentsDisabled = ref(false)
-const nextPageToken = shallowRef(null)
+const nextOffset = ref('')
+const hasMoreComments = ref(false)
 
-/** @type {import('vue').ShallowRef<import('../FtComment/FtComment.vue').Comment[]>} */
+/** @type {import('vue').ShallowRef<object[]>} */
 const commentData = shallowRef([])
 
-/** @type {import('youtubei.js').YT.Comments | undefined} */
-let localCommentsInstance
-
-/** @type {import('vue').ComputedRef<'local' | 'invidious' | 'bilibili'>} */
-const backendPreference = computed(() => {
-  return store.getters.getBackendPreference
-})
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => {
-  return store.getters.getBackendFallback
-})
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const canFallbackToInvidious = computed(() => {
-  return backendFallback.value && backendPreference.value === 'local'
+const resolvedAid = computed(() => {
+  if (props.aid !== null && props.aid !== undefined && props.aid !== '') {
+    return Number(props.aid)
+  }
+  if (props.id && /^BV1/i.test(props.id)) {
+    try {
+      return bv2av(props.id)
+    } catch {
+      return null
+    }
+  }
+  if (props.id && /^av\d+$/i.test(props.id)) {
+    return Number(props.id.slice(2))
+  }
+  return null
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */
@@ -208,24 +196,21 @@ const canPerformInitialCommentLoading = computed(() => {
 })
 
 const canPerformMoreCommentLoading = computed(() => {
-  return commentData.value.length > 0 && !isLoading.value && showComments.value && !!nextPageToken.value && !isMoreCommentsLoading.value
+  return commentData.value.length > 0 && !isLoading.value && showComments.value && hasMoreComments.value && !isMoreCommentsLoading.value
 })
 
 const observeVisibilityOptions = computed(() => {
   if (!generalAutoLoadMorePaginatedItemsEnabled.value) {
     return false
   }
-  if (!props.videoPlayerReady && !props.isPostComments) { return false }
+  if (!props.videoPlayerReady) { return false }
 
   return {
     /**
      * @param {boolean} isVisible
      */
     callback: (isVisible) => {
-      // This is also fired when **hidden**
-      // No point doing anything if not visible
       if (!isVisible) { return }
-      // It's possible the comments are being loaded/already loaded
       if (canPerformInitialCommentLoading.value) {
         getCommentData()
       } else if (canPerformMoreCommentLoading.value) {
@@ -233,10 +218,8 @@ const observeVisibilityOptions = computed(() => {
       }
     },
     intersection: {
-      // Only when it intersects with N% above bottom
       rootMargin: '0% 0% 0% 0%',
     },
-    // Callback responsible for loading multiple comment pages
     once: false,
   }
 })
@@ -255,267 +238,167 @@ const sortNewest = ref(false)
 
 const currentSortValue = computed(() => sortNewest.value ? 'newest' : 'top')
 
-function handleSortChange() {
-  sortNewest.value = !sortNewest.value
+/**
+ * @param {string} value
+ */
+function handleSortChange(value) {
+  const shouldSortNewest = value === 'newest'
+  if (shouldSortNewest === sortNewest.value && commentData.value.length > 0) { return }
+
+  sortNewest.value = shouldSortNewest
   commentData.value = []
-  nextPageToken.value = null
+  nextOffset.value = ''
+  hasMoreComments.value = false
   getCommentData()
 }
 
-function getCommentData() {
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function formatCommentHtml(text) {
+  const escaped = String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+  return autolinker.link(escaped)
+}
+
+/**
+ * @param {object} comment
+ * @param {boolean} isPinnedOverride
+ */
+function normalizeCommentForView(comment, isPinnedOverride = false) {
+  const rpidStr = String(comment.rpidStr || comment.id || '')
+  const authorId = String(comment.authorId || '')
+  const publishedMs = comment.published || ((comment.ctime || 0) * 1000)
+
+  return {
+    id: rpidStr,
+    rpidStr,
+    oid: comment.oid || resolvedAid.value,
+    author: comment.author || '',
+    authorId,
+    authorThumb: comment.authorThumb || '',
+    text: formatCommentHtml(comment.text),
+    pictures: Array.isArray(comment.pictures) ? comment.pictures : [],
+    likes: comment.likes || 0,
+    ctime: comment.ctime || 0,
+    time: publishedMs > 0 ? getRelativeTimeFromDate(publishedMs, false) : '',
+    isPinned: Boolean(isPinnedOverride || comment.isPinned),
+    isHearted: Boolean(comment.isHearted),
+    isOwner: Boolean(comment.isOwner || (props.channelId && authorId === String(props.channelId))),
+    numReplies: Number(comment.numReplies ?? comment.replyCount ?? 0),
+    replies: Array.isArray(comment.replies)
+      ? comment.replies.map((reply) => normalizeCommentForView(reply, false))
+      : [],
+  }
+}
+
+async function getCommentData() {
+  if (!resolvedAid.value) { return }
+
   isLoading.value = true
   areCommentsDisabled.value = false
+  nextOffset.value = ''
+  hasMoreComments.value = false
 
-  if (backendPreference.value === 'bilibili') {
-    getCommentDataBilibili()
-  } else if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-    if (!props.isPostComments) {
-      getCommentDataInvidious()
-    } else {
-      getPostCommentsInvidious()
-    }
-  } else {
-    getCommentDataLocal()
-  }
-}
-
-async function getMoreComments() {
-  if (commentData.value.length === 0 || nextPageToken.value == null) {
-    showToast(t('Comments.There are no more comments for this video'))
-  } else {
-    if (isMoreCommentsLoading.value) return
-
-    isMoreCommentsLoading.value = true
-
-    if (backendPreference.value === 'bilibili') {
-      await getCommentDataBilibili()
-    } else if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-      if (!props.isPostComments) {
-        await getCommentDataInvidious()
-      } else {
-        await getPostCommentsInvidious()
-      }
-    } else {
-      await getCommentDataLocal(true)
-    }
-
-    isMoreCommentsLoading.value = false
-  }
-}
-
-/**
- * @param {boolean | undefined} more
- */
-async function getCommentDataLocal(more = false) {
   try {
-    /** @type {import('youtubei.js').YT.Comments} */
-    let comments
-    if (more) {
-      comments = await nextPageToken.value.getContinuation()
-    } else if (localCommentsInstance) {
-      comments = await localCommentsInstance.applySort(sortNewest.value ? 'NEWEST_FIRST' : 'TOP_COMMENTS')
-      localCommentsInstance = comments
-    } else {
-      if (props.isPostComments) {
-        comments = await getLocalCommunityPostComments(props.id, props.postAuthorId)
-        sortNewest.value = comments.header?.sort_menu?.sub_menu_items?.[1].selected ?? false
-        localCommentsInstance = comments
-      } else {
-        comments = await getLocalComments(props.id)
-        sortNewest.value = comments.header?.sort_menu?.sub_menu_items?.[1].selected ?? false
-        localCommentsInstance = comments
-      }
-    }
+    const mode = sortNewest.value ? 2 : 3
+    const result = await getBilibiliComments(resolvedAid.value, { mode, offset: '' })
 
-    const parsedComments = comments.contents
-      .map(commentThread => parseLocalComment(commentThread.comment, commentThread))
-
-    if (more) {
-      commentData.value = commentData.value.concat(parsedComments)
-    } else {
-      commentData.value = parsedComments
-    }
-
-    nextPageToken.value = comments.has_continuation ? comments : null
-    isLoading.value = false
-    showComments.value = true
-  } catch (err) {
-    // region No comment detection
-    // No comment related info when video info requested earlier in parent component
-    if (err.message.includes('The comments page did not have any content')) {
-      // For videos without any comment (comment disabled?)
-      // e.g. https://youtu.be/8NBSwDEf8a8
-      commentData.value = []
-      nextPageToken.value = null
-      isLoading.value = false
-      showComments.value = true
+    if (result.isDisabled) {
       areCommentsDisabled.value = true
-      localCommentsInstance = undefined
-      return
-    }
-    // endregion No comment detection
-
-    console.error(err)
-    const errorMessage = t('Local API Error (Click to copy)')
-    showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
-    })
-    if (backendFallback.value && backendPreference.value === 'local') {
-      localCommentsInstance = undefined
-      showToast(t('Falling back to Invidious API'))
-      if (props.isPostComments) {
-        await getPostCommentsInvidious()
-      } else {
-        await getCommentDataInvidious()
-      }
-    } else {
-      isLoading.value = false
-    }
-  }
-}
-
-async function getCommentDataInvidious() {
-  try {
-    const { response, commentData: comments } = await invidiousGetComments({
-      id: props.id,
-      nextPageToken: nextPageToken.value,
-      sortNewest: sortNewest.value
-    })
-
-    commentData.value = commentData.value.concat(comments)
-    nextPageToken.value = response.continuation
-    isLoading.value = false
-    showComments.value = true
-  } catch (err) {
-    // region No comment detection
-    // No comment related info when video info requested earlier in parent component
-    if (err.message.includes('Comments not found')) {
-      // For videos without any comment (comment disabled?)
-      // e.g. https://youtu.be/8NBSwDEf8a8
       commentData.value = []
-      nextPageToken.value = null
-      isLoading.value = false
+      nextOffset.value = ''
+      hasMoreComments.value = false
       showComments.value = true
-      areCommentsDisabled.value = true
-      return
-    }
-    // endregion No comment detection
-
-    console.error(err)
-    const errorMessage = t('Invidious API Error (Click to copy)')
-    showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
-    })
-
-    if (process.env.SUPPORTS_LOCAL_API && backendFallback.value && backendPreference.value === 'invidious') {
-      showToast(t('Falling back to Local API'))
-      await getCommentDataLocal()
-    } else {
-      isLoading.value = false
-    }
-  }
-}
-
-async function getPostCommentsInvidious() {
-  try {
-    const fetchComments = nextPageToken.value == null
-      ? getInvidiousCommunityPostComments({ postId: props.id, authorId: props.postAuthorId })
-      : getInvidiousCommunityPostCommentReplies({ postId: props.id, replyToken: nextPageToken.value, authorId: props.postAuthorId })
-
-    const { response, commentData: comments, continuation } = await fetchComments
-
-    commentData.value = commentData.value.concat(comments)
-    nextPageToken.value = response?.continuation ?? continuation
-    isLoading.value = false
-    showComments.value = true
-  } catch (err) {
-    if (err.message.includes('Comments not found')) {
-      commentData.value = []
-      nextPageToken.value = null
-      isLoading.value = false
-      showComments.value = true
-      areCommentsDisabled.value = true
       return
     }
 
-    console.error(err)
-    const errorMessage = t('Invidious API Error (Click to copy)')
-    showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
-    })
+    const seen = new Set()
+    const combined = []
 
-    if (process.env.SUPPORTS_LOCAL_API && backendFallback.value && backendPreference.value === 'invidious') {
-      showToast(t('Falling back to Local API'))
-      await getCommentDataLocal()
-    } else {
-      isLoading.value = false
+    for (const pinned of result.pinnedComments || []) {
+      const normalized = normalizeCommentForView(pinned, true)
+      if (normalized.rpidStr && !seen.has(normalized.rpidStr)) {
+        seen.add(normalized.rpidStr)
+        combined.push(normalized)
+      }
     }
-  }
-}
 
-/**
- * Pure function for use inside FtComment
- * @param {string} replyToken
- */
-async function getInvidiousCommentReplies(replyToken) {
-  try {
-    return !props.isPostComments
-      ? await invidiousGetCommentReplies({ id: props.id, replyToken })
-      : await getInvidiousCommunityPostCommentReplies({ postId: props.id, replyToken, authorId: props.postAuthorId })
-  } catch (error) {
-    console.error(error)
-    const errorMessage = t('Invidious API Error (Click to copy)')
-    showToast(`${errorMessage}: ${error}`, 10000, () => {
-      copyToClipboard(error)
+    for (const item of result.comments || []) {
+      const normalized = normalizeCommentForView(item, false)
+      if (!normalized.rpidStr || !seen.has(normalized.rpidStr)) {
+        if (normalized.rpidStr) { seen.add(normalized.rpidStr) }
+        combined.push(normalized)
+      }
+    }
+
+    commentData.value = combined
+    nextOffset.value = result.nextOffset || ''
+    hasMoreComments.value = !result.isEnd && Boolean(result.nextOffset)
+    showComments.value = true
+  } catch (err) {
+    console.error(err)
+    const errorMessage = t('Video.Bilibili Error')
+    showToast(`${errorMessage}: ${err}`, 10000, () => {
+      copyToClipboard(String(err))
     })
-    return null
   } finally {
     isLoading.value = false
   }
 }
 
-function parseBilibiliComment(r) {
-  return {
-    id: String(r.id || ''),
-    dataType: 'bilibili',
-    authorLink: String(r.authorId || ''),
-    author: r.author || '',
-    authorId: String(r.authorId || ''),
-    authorThumb: r.avatar || '',
-    text: r.content || '',
-    isHearted: !!r.isHearted,
-    isPinned: false,
-    isOwner: false,
-    hasReplyToken: !!(r.replies && r.replies.length < (r.replyCount || 0)),
-    showReplies: false,
-    replies: (r.replies || []).map(rr => parseBilibiliComment(rr)),
-    time: getRelativeTimeFromDate((r.ctime || 0) * 1000, false),
-    likes: r.likes || 0,
-    numReplies: r.replyCount || 0,
+async function getMoreComments() {
+  if (commentData.value.length === 0 || !hasMoreComments.value || !nextOffset.value) {
+    showToast(t('Comments.There are no more comments for this video'))
+    return
   }
-}
 
-async function getCommentDataBilibili() {
+  if (isMoreCommentsLoading.value || !resolvedAid.value) { return }
+
+  isMoreCommentsLoading.value = true
+
   try {
-    const page = typeof nextPageToken.value === 'number' ? nextPageToken.value : 1
-    const sort = sortNewest.value ? 2 : 1
-    const result = await getBilibiliComments(props.id, page, sort)
+    const mode = sortNewest.value ? 2 : 3
+    const result = await getBilibiliComments(resolvedAid.value, { mode, offset: nextOffset.value })
 
-    const comments = result.comments.map(r => parseBilibiliComment(r))
+    const seen = new Set(commentData.value.map((c) => c.rpidStr).filter(Boolean))
+    const appended = []
 
-    commentData.value = commentData.value.concat(comments)
-    nextPageToken.value = result.total > commentData.value.length ? result.nextPage : null
-    isLoading.value = false
-    showComments.value = true
+    for (const item of result.comments || []) {
+      const normalized = normalizeCommentForView(item, false)
+      if (!normalized.rpidStr || !seen.has(normalized.rpidStr)) {
+        if (normalized.rpidStr) { seen.add(normalized.rpidStr) }
+        appended.push(normalized)
+      }
+    }
+
+    commentData.value = commentData.value.concat(appended)
+    nextOffset.value = result.nextOffset || ''
+    hasMoreComments.value = !result.isEnd && Boolean(result.nextOffset) && appended.length > 0
   } catch (err) {
     console.error(err)
-    const errorMessage = t('Local API Error (Click to copy)')
+    const errorMessage = t('Video.Bilibili Error')
     showToast(`${errorMessage}: ${err}`, 10000, () => {
-      copyToClipboard(err)
+      copyToClipboard(String(err))
     })
-    isLoading.value = false
+  } finally {
+    isMoreCommentsLoading.value = false
   }
 }
+
+watch([() => props.id, () => props.aid], () => {
+  commentData.value = []
+  nextOffset.value = ''
+  hasMoreComments.value = false
+  showComments.value = false
+  areCommentsDisabled.value = false
+  isLoading.value = false
+  isMoreCommentsLoading.value = false
+})
 </script>
 
 <style scoped src="./CommentSection.css" />

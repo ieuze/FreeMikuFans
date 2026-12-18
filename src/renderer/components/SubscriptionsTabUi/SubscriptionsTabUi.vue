@@ -9,14 +9,14 @@
       <div
         v-if="errorChannels.length !== 0"
       >
-        <h3> {{ $t("Subscriptions.Error Channels") }}</h3>
+        <h3>{{ $t("Subscriptions.Error Channels") }}</h3>
         <FtFlexBox>
           <FtChannelBubble
             v-for="channel in errorChannels"
             :key="channel.id"
             :channel-name="channel.name"
             :channel-id="channel.id"
-            :channel-thumbnail="channel.thumbnail"
+            :channel-thumbnail="channel.thumbnail ? fixUrl(channel.thumbnail) : channel.thumbnail"
           />
         </FtFlexBox>
       </div>
@@ -39,22 +39,21 @@
           v-else
           class="message"
         >
-          {{ isCommunity ? $t("Subscriptions.Empty Posts") : $t("Subscriptions.Empty Channels") }}
+          {{ $t("Subscriptions.Empty Channels") }}
         </p>
       </FtFlexBox>
       <FtElementList
         v-else
         :data="activeVideoList"
         :use-channels-hidden-preference="false"
-        :display="isCommunity ? 'list' : ''"
       />
       <FtAutoLoadNextPageWrapper
-        v-if="videoList.length > dataLimit"
+        v-if="filteredVideoList.length > dataLimit"
         @load-next-page="increaseLimit"
       >
         <FtFlexBox>
           <FtButton
-            :label="isCommunity ? $t('Subscriptions.Load More Posts') : $t('Subscriptions.Load More Videos')"
+            :label="$t('Subscriptions.Load More Videos')"
             background-color="var(--primary-color)"
             text-color="var(--text-with-main-color)"
             @click="increaseLimit"
@@ -84,7 +83,7 @@ import FtLoader from '../FtLoader/FtLoader.vue'
 import FtRefreshWidget from '../FtRefreshWidget/FtRefreshWidget.vue'
 
 import store from '../../store/index'
-
+import { fixUrl } from '../../helpers/api/bilibili'
 import { KeyboardShortcuts } from '../../../constants'
 
 const props = defineProps({
@@ -95,10 +94,6 @@ const props = defineProps({
   videoList: {
     type: Array,
     default: () => []
-  },
-  isCommunity: {
-    type: Boolean,
-    default: false
   },
   errorChannels: {
     type: Array,
@@ -162,10 +157,6 @@ const onlyShowLatestFromChannelNumber = computed(() => {
 })
 
 const filteredVideoList = computed(() => {
-  if (props.isCommunity) {
-    return props.videoList
-  }
-
   let videoList = props.videoList
 
   if (hideWatchedSubs.value) {

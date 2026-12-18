@@ -1,4 +1,20 @@
 import { DBHistoryHandlers } from '../../../datastores/handlers/index'
+import { fixUrl } from '../../helpers/api/bilibili'
+
+function normalizeHistoryRecordThumbnails(record) {
+  if (!record || !Array.isArray(record.videoThumbnails)) {
+    return record
+  }
+  return {
+    ...record,
+    videoThumbnails: record.videoThumbnails.map((thumb) => {
+      if (thumb && typeof thumb.url === 'string') {
+        return { ...thumb, url: fixUrl(thumb.url) }
+      }
+      return thumb
+    }),
+  }
+}
 
 const state = {
   historyCacheSorted: [],
@@ -37,8 +53,9 @@ const actions = {
 
   async updateHistory({ commit }, record) {
     try {
-      await DBHistoryHandlers.upsert(record)
-      commit('upsertToHistoryCache', record)
+      const normalizedRecord = normalizeHistoryRecordThumbnails(record)
+      await DBHistoryHandlers.upsert(normalizedRecord)
+      commit('upsertToHistoryCache', normalizedRecord)
     } catch (errMessage) {
       console.error(errMessage)
     }

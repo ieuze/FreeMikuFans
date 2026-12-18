@@ -16,10 +16,16 @@
         aria-hidden="true"
       >
         <img
+          v-if="thumbnail"
           :src="thumbnail"
-          :class="!isGame ? 'channelImage' : 'gameImage'"
+          class="channelImage"
           alt=""
         >
+        <FontAwesomeIcon
+          v-else
+          class="channelImage"
+          :icon="['fas', 'circle-user']"
+        />
       </component>
     </div>
     <div class="infoAndSubscribe">
@@ -37,32 +43,22 @@
           </h3>
         </component>
         <div class="infoLine">
-          <component
-            :is="enableChannelLinks ? 'router-link' : 'span'"
-            v-if="handle !== null"
-            class="handle"
-            dir="auto"
-            :to="`/channel/${id}`"
-          >
-            {{ handle }}
-          </component>
           <span
             v-if="subscriberCount !== null && !hideChannelSubscriptions"
             class="subscriberCount"
           >
-            <template v-if="handle !== null"> • </template>
-            {{ $t('Global.Counts.Subscriber Count', {count: formattedSubscriberCount}, subscriberCount) }}
+            {{ $t('Global.Counts.Subscriber Count', { count: formattedSubscriberCount }, subscriberCount) }}
           </span>
           <span
-            v-if="handle == null && videoCount != null"
+            v-if="videoCount !== null"
             class="videoCount"
           >
             <template v-if="subscriberCount !== null && !hideChannelSubscriptions"> • </template>
-            {{ $t('Global.Counts.Video Count', {count: formattedVideoCount}, videoCount) }}
+            {{ $t('Global.Counts.Video Count', { count: formattedVideoCount }, videoCount) }}
           </span>
         </div>
         <p
-          v-if="listType !== 'grid'"
+          v-if="description && listType !== 'grid'"
           v-safer-html="description"
           class="description"
           dir="auto"
@@ -72,14 +68,15 @@
         v-if="!hideUnsubscribeButton"
         class="channelSubscribeButton"
         :channel-id="id"
-        :channel-name="name"
-        :channel-thumbnail="thumbnail"
+        :channel-name="name || id"
+        :channel-thumbnail="thumbnail || null"
       />
     </div>
   </div>
 </template>
 
 <script setup>
+import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { computed } from 'vue'
 
 import FtSubscribeButton from '../FtSubscribeButton/FtSubscribeButton.vue'
@@ -87,7 +84,7 @@ import { vSaferHtml } from '../../directives/vSaferHtml'
 
 import store from '../../store/index'
 
-import { youtubeImageUrlToInvidious } from '../../helpers/api/invidious'
+import { fixUrl } from '../../helpers/api/bilibili'
 import { formatNumber, formatSubscriberCount } from '../../helpers/utils'
 
 const props = defineProps({
@@ -99,11 +96,6 @@ const props = defineProps({
     type: String,
     required: true
   }
-})
-
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => {
-  return store.getters.getCurrentInvidiousInstanceUrl
 })
 
 /** @type {import('vue').ComputedRef<'grid' | 'list'>} */
@@ -123,80 +115,55 @@ const hideUnsubscribeButton = computed(() => {
 
 const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
 
-let id = ''
-let thumbnail = ''
-let name = ''
-/** @type {number?} */
-let subscriberCount = null
-/** @type {number?} */
-let videoCount = null
-/** @type {string?} */
-let handle = null
-let description = ''
-let isGame = null
+const id = computed(() => {
+  const rawId = props.data.authorId ?? props.data.id ?? props.data.mid ?? ''
+  return rawId !== '' ? String(rawId) : ''
+})
 
-if (process.env.SUPPORTS_LOCAL_API && props.data.dataSource === 'local') {
-  parseLocalData()
-} else {
-  parseInvidiousData()
-}
+const name = computed(() => {
+  return props.data.author ?? props.data.name ?? props.data.uname ?? ''
+})
+
+const thumbnail = computed(() => {
+  const rawThumb = props.data.thumbnail ??
+    props.data.authorThumbnail ??
+    props.data.authorThumbnails?.[0]?.url ??
+    props.data.upic ??
+    ''
+  return typeof rawThumb === 'string' && rawThumb.length > 0 ? fixUrl(rawThumb) : ''
+})
+
+/** @type {import('vue').ComputedRef<number | null>} */
+const subscriberCount = computed(() => {
+  const rawCount = props.data.subscribers ?? props.data.subCount ?? props.data.fans ?? null
+  return typeof rawCount === 'number' ? rawCount : null
+})
+
+/** @type {import('vue').ComputedRef<number | null>} */
+const videoCount = computed(() => {
+  const rawCount = props.data.videoCount ?? props.data.videos ?? null
+  return typeof rawCount === 'number' ? rawCount : null
+})
+
+const description = computed(() => {
+  return props.data.description ?? props.data.descriptionShort ?? props.data.usign ?? props.data.sign ?? ''
+})
 
 const formattedSubscriberCount = computed(() => {
-  if (subscriberCount != null) {
-    return formatSubscriberCount(subscriberCount)
+  if (subscriberCount.value !== null) {
+    return formatSubscriberCount(subscriberCount.value)
   }
 
   return ''
 })
 
 const formattedVideoCount = computed(() => {
-  if (videoCount != null) {
-    return formatNumber(videoCount)
+  if (videoCount.value !== null) {
+    return formatNumber(videoCount.value)
   }
 
   return ''
 })
-
-function parseLocalData() {
-  thumbnail = props.data.thumbnail
-  name = props.data.name
-  id = props.data.id
-
-  if (props.data.subscribers != null) {
-    subscriberCount = props.data.subscribers
-  }
-
-  if (props.data.videos != null) {
-    videoCount = props.data.videos
-  }
-
-  if (props.data.handle) {
-    handle = props.data.handle
-  }
-
-  description = props.data.descriptionShort
-  isGame = props.data.isGame
-}
-
-function parseInvidiousData() {
-  // Can be prefixed with `https://` or `//` (protocol relative)
-  /** @type {string} */
-  const thumbnailUrl = props.data.authorThumbnails[2].url
-
-  thumbnail = youtubeImageUrlToInvidious(thumbnailUrl, currentInvidiousInstanceUrl.value)
-
-  name = props.data.author
-  id = props.data.authorId
-  subscriberCount = props.data.subCount
-
-  if (props.data.channelHandle != null) {
-    handle = props.data.channelHandle
-  } else {
-    videoCount = props.data.videoCount
-  }
-
-  description = props.data.description
-}
 </script>
 
 <style scoped lang="scss" src="./FtListChannel.scss" />

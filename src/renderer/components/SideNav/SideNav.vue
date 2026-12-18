@@ -51,7 +51,7 @@
         </p>
       </router-link>
       <router-link
-        v-if="SUPPORTS_LOCAL_API && !hideTrendingVideos && (backendFallback || backendPreference === 'local')"
+        v-if="!hideTrendingVideos"
         class="navOption mobileHidden"
         role="button"
         to="/trending"
@@ -73,7 +73,7 @@
         </p>
       </router-link>
       <router-link
-        v-if="!hidePopularVideos && (backendFallback || backendPreference === 'invidious')"
+        v-if="!hidePopularVideos"
         class="navOption mobileHidden"
         role="button"
         to="/popular"
@@ -200,7 +200,7 @@
             class="thumbnailContainer"
           >
             <img
-              v-if="channel.thumbnail != null"
+              v-if="channel.thumbnail"
               class="channelThumbnail"
               height="35"
               width="35"
@@ -237,32 +237,15 @@ import SideNavMoreOptions from '../SideNavMoreOptions/SideNavMoreOptions.vue'
 
 import store from '../../store/index'
 
-import { youtubeImageUrlToInvidious } from '../../helpers/api/invidious'
+import { fixUrl } from '../../helpers/api/bilibili'
 import { deepCopy, localizeAndAddKeyboardShortcutToActionTitle } from '../../helpers/utils'
 import { KeyboardShortcuts } from '../../../constants'
 
 const { locale, t } = useI18n()
 
-const SUPPORTS_LOCAL_API = process.env.SUPPORTS_LOCAL_API
-
 /** @type {import('vue').ComputedRef<boolean>} */
 const isOpen = computed(() => {
   return store.getters.getIsSideNavOpen
-})
-
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => {
-  return store.getters.getBackendFallback
-})
-
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => {
-  return store.getters.getBackendPreference
-})
-
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => {
-  return store.getters.getCurrentInvidiousInstanceUrl
 })
 
 /** @type {import('vue').ComputedRef<object>} */
@@ -275,23 +258,15 @@ const activeSubscriptions = computed(() => {
   const subscriptions = deepCopy(activeProfile.value.subscriptions)
 
   subscriptions.forEach(channel => {
-    // Change thumbnail size to 35x35, as that's the size we display it
-    // so we don't need to download a bigger image (the default is 176x176)
-    channel.thumbnail = channel.thumbnail?.replace(/=s\d+/, '=s35')
+    if (channel.thumbnail) {
+      channel.thumbnail = fixUrl(channel.thumbnail)
+    }
   })
 
   const locale_ = locale.value
   subscriptions.sort((a, b) => {
     return a.name?.toLowerCase().localeCompare(b.name?.toLowerCase(), locale_)
   })
-
-  if (backendPreference.value === 'invidious') {
-    const instanceUrl = currentInvidiousInstanceUrl.value
-
-    subscriptions.forEach((channel) => {
-      channel.thumbnail = youtubeImageUrlToInvidious(channel.thumbnail, instanceUrl)
-    })
-  }
 
   return subscriptions
 })

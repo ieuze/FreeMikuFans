@@ -1,9 +1,7 @@
 import i18n from '../../i18n/index'
-
+import { parseBilibiliUrl, resolveB23Url } from '../../helpers/api/bilibili'
 import {
-  CHANNEL_HANDLE_REGEX,
   createWebURL,
-  getVideoParamsFromUrl,
   replaceFilenameForbiddenChars,
   searchFiltersMatch,
 } from '../../helpers/utils'
@@ -13,13 +11,8 @@ const state = {
   outlinesHidden: true,
   sessionSearchHistory: [],
   popularCache: null,
-  trendingCache: {
-    gaming: null,
-    sports: null,
-    podcasts: null
-  },
+  trendingCache: {},
   cachedPlaylist: null,
-  deArrowCache: {},
   showProgressBar: false,
   showAddToPlaylistPrompt: false,
   showCreatePlaylistPrompt: false,
@@ -30,29 +23,18 @@ const state = {
   toBeAddedToPlaylistVideoList: [],
   newPlaylistDefaultProperties: {},
   newPlaylistVideoObject: [],
-  regionNames: [],
-  regionValues: [],
   searchSettings: {
-    prioritize: 'relevance',
-    time: '',
-    type: 'all',
-    duration: '',
-    features: [],
+    prioritize: 'totalrank',
+    type: 'video',
+    duration: '0',
   },
   externalPlayerNames: [],
   externalPlayerValues: [],
   externalPlayerCmdArguments: {},
   lastPopularRefreshTimestamp: '',
-  lastTrendingRefreshTimestamp: {
-    gaming: '',
-    sports: '',
-    podcasts: ''
-  },
+  lastTrendingRefreshTimestamp: {},
   subscriptionFirstAutoFetchRunData: {
     videos: false,
-    liveStreams: false,
-    shorts: false,
-    posts: false,
   },
   appTitle: '',
   openPrompts: new Set()
@@ -69,10 +51,6 @@ const getters = {
 
   getSessionSearchHistory(state) {
     return state.sessionSearchHistory
-  },
-
-  getDeArrowCache: (state) => {
-    return state.deArrowCache
   },
 
   getPopularCache(state) {
@@ -131,14 +109,6 @@ const getters = {
     return state.progressBarPercentage
   },
 
-  getRegionNames(state) {
-    return state.regionNames
-  },
-
-  getRegionValues(state) {
-    return state.regionValues
-  },
-
   getExternalPlayerNames(state) {
     return state.externalPlayerNames
   },
@@ -147,7 +117,7 @@ const getters = {
     return state.externalPlayerValues
   },
 
-  getExternalPlayerCmdArguments (state) {
+  getExternalPlayerCmdArguments(state) {
     return state.externalPlayerCmdArguments
   },
 
@@ -162,18 +132,11 @@ const getters = {
   getSubscriptionForVideosFirstAutoFetchRun(state) {
     return state.subscriptionFirstAutoFetchRunData.videos === true
   },
-  getSubscriptionForLiveStreamsFirstAutoFetchRun (state) {
-    return state.subscriptionFirstAutoFetchRunData.liveStreams === true
-  },
-  getSubscriptionForShortsFirstAutoFetchRun (state) {
-    return state.subscriptionFirstAutoFetchRunData.shorts === true
-  },
-  getSubscriptionForPostsFirstAutoFetchRun (state) {
-    return state.subscriptionFirstAutoFetchRunData.posts === true
-  },
-  getAppTitle (state) {
+
+  getAppTitle(state) {
     return state.appTitle
   },
+
   isAnyPromptOpen(state) {
     return state.openPrompts.size > 0
   }
@@ -191,16 +154,16 @@ const actions = {
   parseScreenshotCustomFileName: function({ rootState }, payload) {
     const { pattern = rootState.settings.screenshotFilenamePattern, date, playerTime, videoId } = payload
     const keywords = [
-      ['%Y', date.getFullYear()], // year 4 digits
-      ['%M', (date.getMonth() + 1).toString().padStart(2, '0')], // month 2 digits
-      ['%D', date.getDate().toString().padStart(2, '0')], // day 2 digits
-      ['%H', date.getHours().toString().padStart(2, '0')], // hour 2 digits
-      ['%N', date.getMinutes().toString().padStart(2, '0')], // minute 2 digits
-      ['%S', date.getSeconds().toString().padStart(2, '0')], // second 2 digits
-      ['%T', date.getMilliseconds().toString().padStart(3, '0')], // millisecond 3 digits
-      ['%s', parseInt(playerTime)], // video position second n digits
-      ['%t', (playerTime % 1).toString().slice(2, 5) || '000'], // video position millisecond 3 digits
-      ['%i', videoId] // video id
+      ['%Y', date.getFullYear()],
+      ['%M', (date.getMonth() + 1).toString().padStart(2, '0')],
+      ['%D', date.getDate().toString().padStart(2, '0')],
+      ['%H', date.getHours().toString().padStart(2, '0')],
+      ['%N', date.getMinutes().toString().padStart(2, '0')],
+      ['%S', date.getSeconds().toString().padStart(2, '0')],
+      ['%T', date.getMilliseconds().toString().padStart(3, '0')],
+      ['%s', parseInt(playerTime)],
+      ['%t', (playerTime % 1).toString().slice(2, 5) || '000'],
+      ['%i', videoId]
     ]
 
     let parsedString = pattern
@@ -219,7 +182,7 @@ const actions = {
     return parsedString
   },
 
-  showAddToPlaylistPromptForManyVideos ({ commit }, { videos: videoObjectArray, newPlaylistDefaultProperties }) {
+  showAddToPlaylistPromptForManyVideos({ commit }, { videos: videoObjectArray, newPlaylistDefaultProperties }) {
     let videoDataValid = true
     if (!Array.isArray(videoObjectArray)) {
       videoDataValid = false
@@ -231,22 +194,7 @@ const actions = {
         'videoId',
         'title',
         'lengthSeconds',
-
-        // These two properties will be missing for shorts added to a playlist from anywhere but the watch page
-        // 'author',
-        // 'authorId',
-
-        // `timeAdded` should be generated when videos are added
-        // Not when a prompt is displayed
-        // 'timeAdded',
-
-        // `playlistItemId` should be generated anyway
-        // 'playlistItemId',
-
-        // `type` should be added in action anyway
-        // 'type',
       ]
-      // Using `every` to loop and `return false` to break
       videoObjectArray.every((video) => {
         const videoPropertyKeys = Object.keys(video)
         const missingKeysHere = requiredVideoKeys.filter(x => !videoPropertyKeys.includes(x))
@@ -255,13 +203,11 @@ const actions = {
           missingKeys = missingKeysHere
           return false
         }
-        // Return true to continue loop
         return true
       })
     }
 
     if (!videoDataValid) {
-      // Print error and abort
       const errorMsgText = 'Incorrect videos data passed when opening playlist prompt'
       console.error(errorMsgText)
       console.error({
@@ -278,339 +224,114 @@ const actions = {
     }
   },
 
-  hideAddToPlaylistPrompt ({ commit }) {
+  hideAddToPlaylistPrompt({ commit }) {
     commit('setShowAddToPlaylistPrompt', false)
-    // The default value properties are only valid until prompt is closed
     commit('resetNewPlaylistDefaultProperties')
   },
 
-  showCreatePlaylistPrompt ({ commit }, data) {
+  showCreatePlaylistPrompt({ commit }, data) {
     commit('setShowCreatePlaylistPrompt', true)
     commit('setNewPlaylistVideoObject', data)
   },
 
-  showKeyboardShortcutPrompt ({ commit }) {
+  showKeyboardShortcutPrompt({ commit }) {
     commit('setIsKeyboardShortcutPromptShown', true)
   },
 
-  hideKeyboardShortcutPrompt ({ commit }) {
+  hideKeyboardShortcutPrompt({ commit }) {
     commit('setIsKeyboardShortcutPromptShown', false)
   },
 
-  showSearchFilters ({ commit }) {
+  showSearchFilters({ commit }) {
     commit('setShowSearchFilters', true)
   },
 
-  hideSearchFilters ({ commit }) {
+  hideSearchFilters({ commit }) {
     commit('setShowSearchFilters', false)
   },
 
-  updateShowProgressBar ({ commit }, value) {
+  updateShowProgressBar({ commit }, value) {
     commit('setShowProgressBar', value)
   },
 
-  async getRegionData ({ commit }, locale) {
-    const localePathExists = process.env.GEOLOCATION_NAMES.includes(locale)
-
-    const url = createWebURL(`/static/geolocations/${localePathExists ? locale : 'en-US'}.json`)
-
-    const countries = await (await fetch(url)).json()
-
-    commit('setRegionNames', countries.names)
-    commit('setRegionValues', countries.codes)
-  },
-
-  async getYoutubeUrlInfo({ rootState, state }, urlStr) {
-    // Returns
-    // - urlType [String] `video`, `playlist`
-    //
-    // If `urlType` is "video"
-    // - videoId [String]
-    // - timestamp [String]
-    //
-    // If `urlType` is "playlist"
-    // - playlistId [String]
-    // - query [Object]
-    //
-    // If `urlType` is "search"
-    // - searchQuery [String]
-    // - query [Object]
-    //
-    // If `urlType` is "hashtag"
-    // Nothing else
-    //
-    // If `urlType` is "channel"
-    // - channelId [String]
-    //
-    // If `urlType` is "clip"
-    // - clipId
-    //
-    // If `urlType` is "unknown"
-    // Nothing else
-    //
-    // If `urlType` is "invalid_url"
-    // Nothing else
-
-    if (CHANNEL_HANDLE_REGEX.test(urlStr)) {
-      urlStr = `https://www.youtube.com/${urlStr}`
+  /**
+   * Parse a Bilibili URL, bare BV/AV ID, space URL, collection/series URL,
+   * search URL, or `b23.tv` short URL (async-resolving `b23.tv` redirects).
+   * Sets both `urlType` and `type` identically for router/nav consumers.
+   * @param {any} context
+   * @param {string} urlStr
+   */
+  async getBilibiliUrlInfo({ state }, urlStr) {
+    if (!urlStr || typeof urlStr !== 'string') {
+      return { urlType: 'invalid_url', type: 'invalid_url' }
     }
 
-    const { videoId, timestamp, playlistId } = getVideoParamsFromUrl(urlStr)
-    if (videoId) {
-      return {
-        urlType: 'video',
-        videoId,
-        playlistId,
-        timestamp
+    let parsed = parseBilibiliUrl(urlStr)
+
+    if (parsed && parsed.type === 'b23') {
+      const resolvedUrl = await resolveB23Url(parsed.url)
+      parsed = resolvedUrl ? parseBilibiliUrl(resolvedUrl) : null
+    }
+
+    if (!parsed) {
+      try {
+        // eslint-disable-next-line no-new
+        new URL(urlStr.trim())
+        return { urlType: 'unknown', type: 'unknown' }
+      } catch {
+        return { urlType: 'invalid_url', type: 'invalid_url' }
       }
     }
 
-    let url
-    try {
-      url = new URL(urlStr)
-    } catch {
-      return {
-        urlType: 'invalid_url'
-      }
-    }
-    let urlType = 'unknown'
-
-    const channelPattern =
-      /^\/(?:(?:channel|user|c)\/)?(?<channelId>[^/]+)(?:\/(?<tab>join|featured|videos|shorts|live|streams|podcasts|releases|courses|shows|playlists|about|community|channels))?\/?$/
-
-    const hashtagPattern = /^\/hashtag\/(?<tag>[^#&/?]+)$/
-    const clipPattern = /^\/clip\/(?<clipId>.+)/
-    const postPattern = /^\/post\/(?<postId>.+)/
-    const showPattern = /^\/show\/VL(?<playlistId>.+)/
-    const feedPattern = /^\/feed\/(?<type>trending|subscriptions|history|playlists|you|library)/
-    const typePatterns = new Map([
-      ['playlist', /^(\/playlist\/?|\/embed(\/?videoseries)?)$/],
-      ['show', showPattern],
-      ['search', /^\/results|search\/?$/],
-      ['hashtag', hashtagPattern],
-      ['post', postPattern],
-      ['feed', feedPattern],
-      ['channel', channelPattern],
-      ['clip', clipPattern]
-    ])
-
-    for (const [type, pattern] of typePatterns) {
-      const matchFound = pattern.test(url.pathname)
-      if (matchFound) {
-        urlType = type
-        break
-      }
-    }
-
-    switch (urlType) {
-      case 'playlist': {
-        if (!url.searchParams.has('list')) {
-          return { urlType: 'unknown' }
-        }
-
-        const playlistId = url.searchParams.get('list')
-        url.searchParams.delete('list')
-
-        const query = {}
-        for (const [param, value] of url.searchParams) {
-          query[param] = value
-        }
-
+    switch (parsed.type) {
+      case 'video':
         return {
-          urlType: 'playlist',
-          playlistId,
-          query
-        }
-      }
-
-      case 'show': {
-        const match = url.pathname.match(showPattern)
-        return {
-          urlType: 'playlist',
-          playlistId: match.groups.playlistId
-        }
-      }
-
-      case 'search': {
-        let searchQuery = null
-        if (url.searchParams.has('search_query')) {
-          // https://www.youtube.com/results?search_query={QUERY}
-          searchQuery = url.searchParams.get('search_query')
-          url.searchParams.delete('search_query')
-        }
-        if (url.searchParams.has('q')) {
-          // https://redirect.invidious.io/search?q={QUERY}
-          searchQuery = url.searchParams.get('q')
-          url.searchParams.delete('q')
-        }
-        if (searchQuery == null) {
-          return { urlType: 'unknown' }
+          urlType: 'video',
+          type: 'video',
+          videoId: parsed.videoId,
+          page: parsed.page || 1,
+          timestamp: parsed.timestamp || 0,
+          playlistId: null,
         }
 
-        const searchSettings = state.searchSettings
-        const query = {
-          prioritize: searchSettings.prioritize,
-          time: searchSettings.time,
-          type: searchSettings.type,
-          duration: searchSettings.duration,
-          features: searchSettings.features
-        }
-
-        for (const [param, value] of url.searchParams) {
-          query[param] = value
-        }
-
-        return {
-          urlType: 'search',
-          searchQuery,
-          query
-        }
-      }
-
-      case 'hashtag': {
-        const match = url.pathname.match(hashtagPattern)
-        const hashtag = match.groups.tag
-
-        return {
-          urlType: 'hashtag',
-          hashtag
-        }
-      }
-
-      case 'clip': {
-        const match = url.pathname.match(clipPattern)
-        const clipId = match.groups.clipId
-
-        return { urlType: 'clip', clipId }
-      }
-
-      case 'post': {
-        const match = url.pathname.match(postPattern)
-        const postId = match.groups.postId
-        const query = { authorId: url.searchParams.get('ucid') }
-        return {
-          urlType: 'post',
-          postId,
-          query
-        }
-      }
-      /*
-      Using RegExp named capture groups from ES2018
-      To avoid access to specific captured value broken
-
-      Channel URL (ID-based)
-      https://www.youtube.com/channel/UCfMJ2MchTSW2kWaT0kK94Yw
-      https://www.youtube.com/channel/UCfMJ2MchTSW2kWaT0kK94Yw/about
-      https://www.youtube.com/channel/UCfMJ2MchTSW2kWaT0kK94Yw/channels
-      https://www.youtube.com/channel/UCfMJ2MchTSW2kWaT0kK94Yw/community
-      https://www.youtube.com/channel/UCfMJ2MchTSW2kWaT0kK94Yw/featured
-      https://www.youtube.com/channel/UCfMJ2MchTSW2kWaT0kK94Yw/join
-      https://www.youtube.com/channel/UCfMJ2MchTSW2kWaT0kK94Yw/playlists
-      https://www.youtube.com/channel/UCfMJ2MchTSW2kWaT0kK94Yw/videos
-
-      Custom URL
-
-      https://www.youtube.com/c/YouTubeCreators
-      https://www.youtube.com/c/YouTubeCreators/about
-      etc.
-
-      Legacy Username URL
-
-      https://www.youtube.com/user/ufoludek
-      https://www.youtube.com/user/ufoludek/about
-      etc.
-
-      */
-      case 'channel': {
-        const match = url.pathname.match(channelPattern)
-        const channelId = match.groups.channelId
-        if (!channelId) {
-          return { urlType: 'unknown' }
-        }
-
-        let subPath
-        switch (match.groups.tab) {
-          case 'shorts':
-            subPath = 'shorts'
-            break
-          case 'live':
-          case 'streams':
-            subPath = 'live'
-            break
-          case 'playlists':
-            subPath = 'playlists'
-            break
-          case 'podcasts':
-            subPath = 'podcasts'
-            break
-          case 'courses':
-            subPath = 'courses'
-            break
-          case 'shows':
-            subPath = 'shows'
-            break
-          case 'releases':
-            subPath = 'releases'
-            break
-          case 'channels':
-          case 'about':
-            subPath = 'about'
-            break
-          case 'community':
-            if (url.searchParams.has('lb')) {
-              // if it has the lb search parameter then it is linking a specific community post
-              const postId = url.searchParams.get('lb')
-              const query = { authorId: channelId }
-              return {
-                urlType: 'post',
-                postId,
-                query
-              }
-            }
-            subPath = 'community'
-            break
-          case 'videos':
-            subPath = 'videos'
-            break
-          default:
-            subPath = rootState.settings.backendPreference === 'local' && !rootState.settings.hideChannelHome ? 'home' : 'videos'
-            break
-        }
+      case 'channel':
         return {
           urlType: 'channel',
-          channelId,
-          subPath,
-          // The original URL could be from Invidious.
-          // We need to make sure it starts with youtube.com, so that YouTube's resolve endpoint can recognise it
-          url: `https://www.youtube.com${url.pathname}`
+          type: 'channel',
+          channelId: parsed.channelId,
+          subPath: 'videos',
         }
-      }
-      case 'feed': {
-        /** @type {'trending' | 'subscriptions' | 'history' | 'playlists' | 'you' | 'library'} */
-        const feedType = url.pathname.match(feedPattern).groups.type
 
-        if (feedType === 'playlists' || feedType === 'you' || feedType === 'library') {
-          return { urlType: 'userplaylists' }
-        } else if (process.env.SUPPORTS_LOCAL_API || feedType !== 'trending') {
-          return { urlType: feedType }
-        }
-        // Can fall through if a trending URL is detected in a build without the local API
-      }
-
-      default: {
-        // Unknown URL type
+      case 'playlist':
         return {
-          urlType: 'unknown'
+          urlType: 'playlist',
+          type: 'playlist',
+          playlistId: parsed.playlistId,
+          query: {},
         }
-      }
+
+      case 'search':
+        return {
+          urlType: 'search',
+          type: 'search',
+          searchQuery: parsed.query,
+          query: {
+            prioritize: state.searchSettings.prioritize,
+            type: state.searchSettings.type,
+            duration: state.searchSettings.duration,
+          },
+        }
+
+      default:
+        return { urlType: 'unknown', type: 'unknown' }
     }
   },
 
-  clearSessionSearchHistory ({ commit }) {
+  clearSessionSearchHistory({ commit }) {
     commit('setSessionSearchHistory', [])
   },
 
-  async getExternalPlayerCmdArgumentsData ({ commit }) {
+  async getExternalPlayerCmdArgumentsData({ commit }) {
     const url = createWebURL('/static/external-player-map.json')
     const externalPlayerMap = await (await fetch(url)).json()
     // Sort external players alphabetically & case-insensitive, keep default entry at the top
@@ -618,8 +339,8 @@ const actions = {
     externalPlayerMap.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
     externalPlayerMap.unshift(playerNone)
 
-    const externalPlayerNames = externalPlayerMap.map((entry) => { return entry.name })
-    const externalPlayerValues = externalPlayerMap.map((entry) => { return entry.value })
+    const externalPlayerNames = externalPlayerMap.map((entry) => entry.name)
+    const externalPlayerValues = externalPlayerMap.map((entry) => entry.value)
     const externalPlayerCmdArguments = externalPlayerMap.reduce((result, item) => {
       result[item.value] = item.cmdArguments
       return result
@@ -632,7 +353,7 @@ const actions = {
 }
 
 const mutations = {
-  toggleSideNav (state) {
+  toggleSideNav(state) {
     state.isSideNavOpen = !state.isSideNavOpen
   },
 
@@ -640,111 +361,95 @@ const mutations = {
     state.outlinesHidden = value
   },
 
-  setShowProgressBar (state, value) {
+  setShowProgressBar(state, value) {
     state.showProgressBar = value
   },
 
-  setProgressBarPercentage (state, value) {
+  setProgressBarPercentage(state, value) {
     state.progressBarPercentage = value
   },
 
-  setSessionSearchHistory (state, history) {
+  setSessionSearchHistory(state, history) {
     state.sessionSearchHistory = history
   },
 
-  setDeArrowCache (state, cache) {
-    state.deArrowCache = cache
-  },
-
-  addVideoToDeArrowCache (state, payload) {
-    const sameVideo = state.deArrowCache[payload.videoId]
-
-    if (!sameVideo) {
-      state.deArrowCache[payload.videoId] = payload
-    }
-  },
-
-  addThumbnailToDeArrowCache (state, payload) {
-    state.deArrowCache[payload.videoId] = payload
-  },
-
-  removeFromSessionSearchHistory (state, query) {
+  removeFromSessionSearchHistory(state, query) {
     state.sessionSearchHistory = state.sessionSearchHistory.filter((search) => search.query !== query)
   },
 
-  addToSessionSearchHistory (state, payload) {
+  addToSessionSearchHistory(state, payload) {
     const sameSearch = state.sessionSearchHistory.findIndex((search) => {
       return search.query === payload.query && searchFiltersMatch(payload.searchSettings, search.searchSettings)
     })
 
     if (sameSearch !== -1) {
       state.sessionSearchHistory[sameSearch].data = payload.data
-      if (payload.nextPageRef) {
-        // Local API
-        state.sessionSearchHistory[sameSearch].nextPageRef = payload.nextPageRef
-      } else if (payload.searchPage) {
-        // Invidious API
+      if (payload.searchPage != null) {
         state.sessionSearchHistory[sameSearch].searchPage = payload.searchPage
+      }
+      if (payload.hasMore != null) {
+        state.sessionSearchHistory[sameSearch].hasMore = payload.hasMore
       }
     } else {
       state.sessionSearchHistory.push(payload)
     }
   },
 
-  setShowAddToPlaylistPrompt (state, payload) {
+  setShowAddToPlaylistPrompt(state, payload) {
     state.showAddToPlaylistPrompt = payload
   },
 
-  setShowCreatePlaylistPrompt (state, payload) {
+  setShowCreatePlaylistPrompt(state, payload) {
     state.showCreatePlaylistPrompt = payload
   },
 
-  setIsKeyboardShortcutPromptShown (state, payload) {
+  setIsKeyboardShortcutPromptShown(state, payload) {
     state.isKeyboardShortcutPromptShown = payload
   },
 
-  setShowSearchFilters (state, payload) {
+  setShowSearchFilters(state, payload) {
     state.showSearchFilters = payload
   },
 
-  setToBeAddedToPlaylistVideoList (state, payload) {
+  setToBeAddedToPlaylistVideoList(state, payload) {
     state.toBeAddedToPlaylistVideoList = payload
   },
 
-  setNewPlaylistDefaultProperties (state, payload) {
+  setNewPlaylistDefaultProperties(state, payload) {
     state.newPlaylistDefaultProperties = payload
   },
-  resetNewPlaylistDefaultProperties (state) {
+
+  resetNewPlaylistDefaultProperties(state) {
     state.newPlaylistDefaultProperties = {}
   },
 
-  setNewPlaylistVideoObject (state, payload) {
+  setNewPlaylistVideoObject(state, payload) {
     state.newPlaylistVideoObject = payload
   },
 
-  setPopularCache (state, value) {
+  setPopularCache(state, value) {
     state.popularCache = value
   },
 
-  setTrendingCache (state, { value, page }) {
+  setTrendingCache(state, { value, page }) {
     state.trendingCache[page] = value
   },
 
   /**
    * @param {typeof state} state
-   * @param {{page: 'gaming' | 'sports' | 'podcasts', timestamp: Date}} param1
+   * @param {{ page: number | string, timestamp: Date | number | string }} param1
    */
-  setLastTrendingRefreshTimestamp (state, { page, timestamp }) {
+  setLastTrendingRefreshTimestamp(state, { page, timestamp }) {
     state.lastTrendingRefreshTimestamp[page] = timestamp
   },
 
-  setLastPopularRefreshTimestamp (state, timestamp) {
+  setLastPopularRefreshTimestamp(state, timestamp) {
     state.lastPopularRefreshTimestamp = timestamp
   },
 
   /**
    * @param {typeof state} state
-   * @param {'gaming' | 'sports' | 'podcasts'} page
+   * @param {number | string} page
    */
   clearTrendingCache(state, page) {
     state.trendingCache[page] = null
@@ -754,52 +459,36 @@ const mutations = {
     state.cachedPlaylist = value
   },
 
-  setSearchFilterValueChanged (state, value) {
+  setSearchFilterValueChanged(state, value) {
     state.searchFilterValueChanged = value
   },
 
-  setSearchPrioritize (state, value) {
+  setSearchPrioritize(state, value) {
     state.searchSettings.prioritize = value
   },
 
-  setSearchTime (state, value) {
-    state.searchSettings.time = value
-  },
-
-  setSearchType (state, value) {
+  setSearchType(state, value) {
     state.searchSettings.type = value
   },
 
-  setSearchDuration (state, value) {
+  setSearchDuration(state, value) {
     state.searchSettings.duration = value
   },
 
-  setSearchFeatures (state, value) {
-    state.searchSettings.features = value
-  },
-
-  setRegionNames (state, value) {
-    state.regionNames = value
-  },
-
-  setRegionValues (state, value) {
-    state.regionValues = value
-  },
-
-  setExternalPlayerNames (state, value) {
+  setExternalPlayerNames(state, value) {
     state.externalPlayerNames = value
   },
 
-  setExternalPlayerValues (state, value) {
+  setExternalPlayerValues(state, value) {
     state.externalPlayerValues = value
   },
 
-  setExternalPlayerCmdArguments (state, value) {
+  setExternalPlayerCmdArguments(state, value) {
     state.externalPlayerCmdArguments = value
   },
 
   // Use this to set the app title / document.title
-  setAppTitle (state, value) {
+  setAppTitle(state, value) {
     state.appTitle = value
   },
 
@@ -811,18 +500,9 @@ const mutations = {
     state.openPrompts.delete(id)
   },
 
-  setSubscriptionForVideosFirstAutoFetchRun (state) {
+  setSubscriptionForVideosFirstAutoFetchRun(state) {
     state.subscriptionFirstAutoFetchRunData.videos = true
   },
-  setSubscriptionForLiveStreamsFirstAutoFetchRun (state) {
-    state.subscriptionFirstAutoFetchRunData.liveStreams = true
-  },
-  setSubscriptionForShortsFirstAutoFetchRun (state) {
-    state.subscriptionFirstAutoFetchRunData.shorts = true
-  },
-  setSubscriptionForPostsFirstAutoFetchRun (state) {
-    state.subscriptionFirstAutoFetchRunData.posts = true
-  }
 }
 
 export default {

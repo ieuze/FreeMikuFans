@@ -66,8 +66,8 @@ import FtSelect from '../FtSelect/FtSelect.vue'
 
 import store from '../../store/index'
 
+import { fixUrl } from '../../helpers/api/bilibili'
 import { deepCopy, showToast } from '../../helpers/utils'
-import { youtubeImageUrlToInvidious } from '../../helpers/api/invidious'
 import { MAIN_PROFILE_ID } from '../../../constants'
 
 /**
@@ -102,16 +102,6 @@ const profileIdList = shallowRef([])
 /** @type {import('vue').ShallowRef<string[]>} */
 const profileNameList = shallowRef([])
 
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => {
-  return store.getters.getBackendPreference
-})
-
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => {
-  return store.getters.getCurrentInvidiousInstanceUrl
-})
-
 const intlCollator = computed(() => {
   return new Intl.Collator([locale.value, 'en'], { sensitivity: 'base' })
 })
@@ -129,6 +119,10 @@ const channels = shallowRef([])
 function loadChannels() {
   const profileId = profileIdList.value[filteredProfileIndex.value]
   const profile = profileList.value.find((profile) => profile._id === profileId)
+  if (!profile) {
+    channels.value = []
+    return
+  }
 
   /** @type {Profile['subscriptions']} */
   let channels_ = deepCopy(profile.subscriptions)
@@ -141,13 +135,11 @@ function loadChannels() {
 
   channels_.sort((a, b) => collator.compare(a.name, b.name))
 
-  if (backendPreference.value === 'invidious') {
-    const instanceUrl = currentInvidiousInstanceUrl.value
-
-    channels_.forEach((channel) => {
-      channel.thumbnail = youtubeImageUrlToInvidious(channel.thumbnail, instanceUrl)
-    })
-  }
+  channels_.forEach((channel) => {
+    if (channel.thumbnail) {
+      channel.thumbnail = fixUrl(channel.thumbnail)
+    }
+  })
 
   channels.value = channels_
 }
