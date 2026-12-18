@@ -20,115 +20,61 @@
       />
     </FtFlexBox>
     <div class="shareLinks">
-      <div class="header">
-        <img
-          id="youtubeShareImage"
-          class="youtubeLogo"
-          src="~../../assets/img/yt_logo_mono_dark.png"
-          alt="YouTube"
-          width="794"
-          height="178"
-        >
+      <div
+        id="bilibiliShareHeader"
+        class="header"
+      >
+        {{ shareTitle }}
       </div>
 
       <div class="buttons">
         <FtButton
           class="action"
-          aria-describedby="youtubeShareImage"
+          aria-describedby="bilibiliShareHeader"
           :icon="['fas', 'copy']"
-          :label="t('Share.Copy Link')"
-          @click="copyYoutube"
+          :label="t('Share.Copy Bilibili Link')"
+          @click="copyBilibili"
         />
         <FtButton
           class="action"
-          aria-describedby="youtubeShareImage"
+          aria-describedby="bilibiliShareHeader"
           :icon="['fas', 'globe']"
-          :label="t('Share.Open Link')"
-          @click="openYoutube"
+          :label="t('Share.Open in Bilibili')"
+          @click="openBilibili"
         />
-        <template
-          v-if="isVideo || isPlaylist"
-        >
+        <template v-if="isVideo">
           <FtButton
             class="action"
-            aria-describedby="youtubeShareImage"
+            aria-describedby="bilibiliShareHeader"
             background-color="var(--accent-color-active)"
             :icon="['fas', 'copy']"
             :label="t('Share.Copy Embed')"
-            @click="copyYoutubeEmbed"
+            @click="copyBilibiliEmbed"
           />
           <FtButton
             class="action"
-            aria-describedby="youtubeShareImage"
+            aria-describedby="bilibiliShareHeader"
             background-color="var(--accent-color-active)"
             :icon="['fas', 'globe']"
             :label="t('Share.Open Embed')"
-            @click="openYoutubeEmbed"
+            @click="openBilibiliEmbed"
           />
         </template>
       </div>
-
-      <template v-if="showInvidiousOptions">
-        <div class="divider" />
-
-        <div
-          id="invidiousShare"
-          class="header invidious"
-        >
-          <span class="invidiousLogo" /> Invidious
-        </div>
-
-        <div class="buttons">
-          <FtButton
-            aria-describedby="invidiousShare"
-            class="action"
-            :icon="['fas', 'copy']"
-            :label="t('Share.Copy Link')"
-            @click="copyInvidious"
-          />
-          <FtButton
-            aria-describedby="invidiousShare"
-            class="action"
-            :icon="['fas', 'globe']"
-            :label="t('Share.Open Link')"
-            @click="openInvidious"
-          />
-          <template
-            v-if="isVideo || isPlaylist"
-          >
-            <FtButton
-              aria-describedby="invidiousShare"
-              class="action"
-              background-color="var(--accent-color-active)"
-              :icon="['fas', 'copy']"
-              :label="t('Share.Copy Embed')"
-              @click="copyInvidiousEmbed"
-            />
-            <FtButton
-              aria-describedby="invidiousShare"
-              class="action"
-              background-color="var(--accent-color-active)"
-              :icon="['fas', 'globe']"
-              :label="t('Share.Open Embed')"
-              @click="openInvidiousEmbed"
-            />
-          </template>
-        </div>
-      </template>
     </div>
   </FtIconButton>
 </template>
 
 <script setup>
 import { computed, ref, useTemplateRef } from 'vue'
-import { copyToClipboard, openExternalLink } from '../../helpers/utils'
 import { useI18n } from 'vue-i18n'
 
 import FtFlexBox from '../ft-flex-box/ft-flex-box.vue'
 import FtIconButton from '../FtIconButton/FtIconButton.vue'
 import FtButton from '../FtButton/FtButton.vue'
 import FtToggleSwitch from '../FtToggleSwitch/FtToggleSwitch.vue'
-import store from '../../store/index'
+
+import { copyToClipboard, openExternalLink } from '../../helpers/utils'
 
 const { t } = useI18n()
 
@@ -136,8 +82,8 @@ const props = defineProps({
   shareTargetType: {
     /**
      * Allows to render the dropdown conditionally
-     * 'Channel' will exclude embed links
-     * 'Video' (default) keeps the original behaviour
+     * 'Channel' and 'Playlist' will exclude embed links
+     * 'Video' (default) keeps the video sharing behaviour
      */
     type: String,
     default: 'Video'
@@ -161,6 +107,10 @@ const props = defineProps({
   size: {
     type: Number,
     default: 20
+  },
+  page: {
+    type: Number,
+    default: 1
   }
 })
 
@@ -175,10 +125,6 @@ const isPlaylist = computed(() => {
   return props.shareTargetType === 'Playlist'
 })
 
-const isPost = computed(() => {
-  return props.shareTargetType === 'Post'
-})
-
 const isVideo = computed(() => {
   return props.shareTargetType === 'Video'
 })
@@ -190,151 +136,67 @@ const shareTitle = computed(() => {
   if (isPlaylist.value) {
     return t('Share.Share Playlist')
   }
-  if (isPost.value) {
-    return t('Share.Share Post')
-  }
   return t('Share.Share Video')
 })
 
-const currentInvidiousInstanceUrl = computed(() => {
-  return store.getters.getCurrentInvidiousInstanceUrl
+const bilibiliPlaylistUrl = computed(() => {
+  const id = props.id || props.playlistId || ''
+  if (id.startsWith('season:')) {
+    const [, mid, sid] = id.split(':')
+    if (mid && sid) {
+      return `https://space.bilibili.com/${mid}/channel/collectiondetail?sid=${sid}`
+    }
+  }
+  if (id.startsWith('series:')) {
+    const [, mid, sid] = id.split(':')
+    if (mid && sid) {
+      return `https://space.bilibili.com/${mid}/channel/seriesdetail?sid=${sid}`
+    }
+  }
+  return 'https://www.bilibili.com/'
 })
 
-const showInvidiousOptions = computed(() => {
-  return store.getters.getBackendPreference === 'invidious' || store.getters.getBackendFallback
-})
-
-const selectedUserPlaylist = computed(() => {
-  if (props.playlistId == null || props.playlistId === '') { return null }
-
-  return store.getters.getPlaylist(props.playlistId)
-})
-
-const playlistSharable = computed(() => {
-  // `playlistId` can be undefined
-  // User playlist ID should not be shared
-  return props.playlistId && props.playlistId.length !== 0 && selectedUserPlaylist.value == null
-})
-
-const invidiousURL = computed(() => {
+const bilibiliURL = computed(() => {
   if (isChannel.value) {
-    return `${currentInvidiousInstanceUrl.value}/channel/${props.id}`
+    return `https://space.bilibili.com/${props.id}`
   }
   if (isPlaylist.value) {
-    return `${currentInvidiousInstanceUrl.value}/playlist?list=${props.id}`
+    return bilibiliPlaylistUrl.value
   }
-  if (isPost.value) {
-    return `${currentInvidiousInstanceUrl.value}/post/${props.id}`
-  }
-  let videoUrl = `${currentInvidiousInstanceUrl.value}/watch?v=${props.id}`
-  // `playlistId` can be undefined
-  if (playlistSharable.value) {
-    // `index` seems can be ignored
-    videoUrl += `&list=${props.playlistId}`
+  let videoUrl = `https://www.bilibili.com/video/${props.id}`
+  if (props.page > 1) {
+    videoUrl += `?p=${props.page}`
   }
   return videoUrl
 })
 
-const invidiousEmbedURL = computed(() => {
-  if (isPlaylist.value) {
-    return `${currentInvidiousInstanceUrl.value}/embed/videoseries?list=${props.id}`
-  }
-  return `${currentInvidiousInstanceUrl.value}/embed/${props.id}`
-})
-
-const youtubeChannelUrl = computed(() => {
-  return `https://www.youtube.com/channel/${props.id}`
-})
-
-const youtubePlaylistUrl = computed(() => {
-  return `https://youtube.com/playlist?list=${props.id}`
-})
-
-const youtubeURL = computed(() => {
-  if (isChannel.value) {
-    return youtubeChannelUrl.value
-  }
-  if (isPlaylist.value) {
-    return youtubePlaylistUrl.value
-  }
-  if (isPost.value) {
-    return `https://www.youtube.com/post/${props.id}`
-  }
-  let videoUrl = `https://www.youtube.com/watch?v=${props.id}`
-  if (playlistSharable.value) {
-    // `index` seems can be ignored
-    videoUrl += `&list=${props.playlistId}`
-  }
-  return videoUrl
-})
-
-const youtubeShareURL = computed(() => {
-  if (isChannel.value) {
-    return youtubeChannelUrl.value
-  }
-  if (isPlaylist.value) {
-    return youtubePlaylistUrl.value
-  }
-  if (isPost.value) {
-    return `https://www.youtube.com/post/${props.id}`
-  }
-  const videoUrl = `https://youtu.be/${props.id}`
-  if (playlistSharable.value) {
-    // `index` seems can be ignored
-    return `${videoUrl}?list=${props.playlistId}`
-  }
-  return videoUrl
-})
-
-const youtubeEmbedURL = computed(() => {
-  if (isPlaylist.value) {
-    return `https://www.youtube-nocookie.com/embed/videoseries?list=${props.id}`
-  }
-  return `https://www.youtube-nocookie.com/embed/${props.id}`
+const bilibiliEmbedURL = computed(() => {
+  const pageNum = props.page > 1 ? props.page : 1
+  return `https://player.bilibili.com/player.html?bvid=${encodeURIComponent(props.id)}&p=${pageNum}`
 })
 
 if (isVideo.value && !props.getTimestamp) {
   console.error('Error in props validation: A Video FtShareButton requires a valid get-timestamp function.')
 }
 
-function openInvidious() {
-  openExternalLink(getFinalUrl(invidiousURL.value))
-  iconButton.value.hideDropdown()
+function openBilibili() {
+  openExternalLink(getFinalUrl(bilibiliURL.value))
+  iconButton.value?.hideDropdown()
 }
 
-function copyInvidious() {
-  copyToClipboard(getFinalUrl(invidiousURL.value), { messageOnSuccess: t('Share.Invidious URL copied to clipboard') })
-  iconButton.value.hideDropdown()
+function copyBilibili() {
+  copyToClipboard(getFinalUrl(bilibiliURL.value), { messageOnSuccess: t('Share.Copy Bilibili Link') })
+  iconButton.value?.hideDropdown()
 }
 
-function openYoutube() {
-  openExternalLink(getFinalUrl(youtubeURL.value))
-  iconButton.value.hideDropdown()
+function openBilibiliEmbed() {
+  openExternalLink(getFinalUrl(bilibiliEmbedURL.value))
+  iconButton.value?.hideDropdown()
 }
 
-function copyYoutube() {
-  copyToClipboard(getFinalUrl(youtubeShareURL.value), { messageOnSuccess: t('Share.YouTube URL copied to clipboard') })
-  iconButton.value.hideDropdown()
-}
-
-function openYoutubeEmbed() {
-  openExternalLink(getFinalUrl(youtubeEmbedURL.value))
-  iconButton.value.hideDropdown()
-}
-
-function copyYoutubeEmbed() {
-  copyToClipboard(getFinalUrl(youtubeEmbedURL.value), { messageOnSuccess: t('Share.YouTube Embed URL copied to clipboard') })
-  iconButton.value.hideDropdown()
-}
-
-function openInvidiousEmbed() {
-  openExternalLink(getFinalUrl(invidiousEmbedURL.value))
-  iconButton.value.hideDropdown()
-}
-
-function copyInvidiousEmbed() {
-  copyToClipboard(getFinalUrl(invidiousEmbedURL.value), { messageOnSuccess: t('Share.Invidious Embed URL copied to clipboard') })
-  iconButton.value.hideDropdown()
+function copyBilibiliEmbed() {
+  copyToClipboard(getFinalUrl(bilibiliEmbedURL.value), { messageOnSuccess: t('Share.Copy Embed') })
+  iconButton.value?.hideDropdown()
 }
 
 function updateIncludeTimestamp() {
@@ -342,13 +204,14 @@ function updateIncludeTimestamp() {
 }
 
 function getFinalUrl(url) {
-  if (isChannel.value || isPlaylist.value || isPost.value) {
+  if (!isVideo.value || !includeTimestamp.value || !props.getTimestamp) {
     return url
   }
-  if (url.indexOf('?') === -1) {
-    return includeTimestamp.value ? `${url}?t=${props.getTimestamp()}` : url
+  const ts = props.getTimestamp()
+  if (ts == null) {
+    return url
   }
-  return includeTimestamp.value ? `${url}&t=${props.getTimestamp()}` : url
+  return url.includes('?') ? `${url}&t=${ts}` : `${url}?t=${ts}`
 }
 </script>
 <style scoped src="./FtShareButton.css" />

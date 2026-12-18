@@ -43,7 +43,7 @@
               :to="`/channel/${channel.id}`"
             >
               <img
-                v-if="channel.thumbnail != null"
+                v-if="channel.thumbnail"
                 class="channelThumbnail"
                 :src="thumbnailURL(channel.thumbnail)"
                 alt=""
@@ -71,7 +71,7 @@
               <ft-subscribe-button
                 :channel-id="channel.id"
                 :channel-name="channel.name"
-                :channel-thumbnail="channel.thumbnail"
+                :channel-thumbnail="thumbnailURL(channel.thumbnail)"
                 :open-dropdown-on-subscribe="false"
               />
             </div>
@@ -86,26 +86,21 @@
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { computed, onMounted, onBeforeUnmount, ref, watch, useTemplateRef } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+
 import FtCard from '../../components/ft-card/ft-card.vue'
 import FtFlexBox from '../../components/ft-flex-box/ft-flex-box.vue'
 import FtInput from '../../components/FtInput/FtInput.vue'
 import FtSubscribeButton from '../../components/FtSubscribeButton/FtSubscribeButton.vue'
-import { invidiousGetChannelInfo, youtubeImageUrlToInvidious, invidiousImageUrlToInvidious } from '../../helpers/api/invidious'
-import { getLocalChannel, parseLocalChannelHeader } from '../../helpers/api/local'
-import { ctrlFHandler, debounce } from '../../helpers/utils'
-import { useI18n } from 'vue-i18n'
+
 import store from '../../store/index'
+import { fixUrl, getBilibiliChannelInfo } from '../../helpers/api/bilibili'
+import { ctrlFHandler, debounce } from '../../helpers/utils'
 
 const route = useRoute()
 const router = useRouter()
 const { locale } = useI18n()
 
-const re = {
-  url: /(.+=\w)\d+(.+)/,
-  ivToYt: /^.+ggpht\/(.+)/
-}
-const ytBaseURL = 'https://yt3.ggpht.com'
-const thumbnailSize = 176
 let errorCount = 0
 
 const query = ref('')
@@ -143,16 +138,6 @@ const hideUnsubscribeButton = computed(() => {
   return store.getters.getHideUnsubscribeButton
 })
 
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => {
-  return store.getters.getBackendPreference
-})
-
-/** @type {import('vue').ComputedRef<string>} */
-const currentInvidiousInstanceUrl = computed(() => {
-  return store.getters.getCurrentInvidiousInstanceUrl
-})
-
 function getSubscription() {
   subscribedChannels.value = activeSubscriptionList.value.slice().sort((a, b) => {
     return a.name?.toLowerCase().localeCompare(b.name?.toLowerCase(), locale.value)
@@ -174,55 +159,34 @@ function filterChannels() {
 
 const filterChannelsDebounce = debounce(filterChannels, 500)
 
+/**
+ * @param {string | null | undefined} originalURL
+ * @returns {string | null}
+ */
 function thumbnailURL(originalURL) {
-  if (originalURL == null) { return null }
-  let newURL = originalURL
-  // Sometimes relative protocol URLs are passed in
-  if (originalURL.startsWith('//')) {
-    newURL = `https:${originalURL}`
+  if (!originalURL) {
+    return null
   }
-  const hostname = new URL(newURL).hostname
-  if (hostname === 'yt3.ggpht.com' || hostname === 'yt3.googleusercontent.com') {
-    if (backendPreference.value === 'invidious') { // YT to IV
-      newURL = youtubeImageUrlToInvidious(newURL, currentInvidiousInstanceUrl.value)
-    }
-  } else {
-    if (backendPreference.value === 'local') { // IV to YT
-      newURL = newURL.replace(re.ivToYt, `${ytBaseURL}/$1`)
-    } else { // IV to IV
-      newURL = invidiousImageUrlToInvidious(newURL, currentInvidiousInstanceUrl.value)
-    }
-  }
-
-  return newURL.replace(re.url, `$1${thumbnailSize}$2`)
+  return fixUrl(originalURL)
 }
 
 function updateThumbnail(channel) {
   errorCount += 1
-  if (backendPreference.value === 'local') {
-    // avoid too many concurrent requests
-    setTimeout(() => {
-      getLocalChannel(channel.id).then(response => {
-        if (!response.alert) {
+  setTimeout(() => {
+    getBilibiliChannelInfo(channel.id)
+      .then((info) => {
+        if (info?.thumbnail) {
           store.dispatch('updateSubscriptionDetails', {
-            channelThumbnailUrl: thumbnailURL(parseLocalChannelHeader(response).thumbnailUrl),
-            channelName: channel.name,
+            channelThumbnailUrl: fixUrl(info.thumbnail),
+            channelName: info.name || channel.name,
             channelId: channel.id
           })
         }
       })
-    }, errorCount * 500)
-  } else {
-    setTimeout(() => {
-      invidiousGetChannelInfo(channel.id).then(response => {
-        store.dispatch('updateSubscriptionDetails', {
-          channelThumbnailUrl: thumbnailURL(response.authorThumbnails[0].url),
-          channelName: channel.name,
-          channelId: channel.id
-        })
+      .catch((err) => {
+        console.error(err)
       })
-    }, errorCount * 500)
-  }
+  }, errorCount * 500)
 }
 
 function handleQueryChange(val, filterNow = false) {
@@ -233,8 +197,8 @@ function handleQueryChange(val, filterNow = false) {
   filterNow ? filterChannels() : filterChannelsDebounce()
 }
 
-async function saveStateInRouter(query) {
-  if (query.value === '') {
+async function saveStateInRouter(queryText) {
+  if (queryText === '') {
     await router.replace({ name: 'subscribedChannels' }).catch(failure => {
       if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
         return
@@ -247,7 +211,7 @@ async function saveStateInRouter(query) {
 
   await router.replace({
     name: 'subscribedChannels',
-    query: { searchQueryText: query },
+    query: { searchQueryText: queryText },
   }).catch(failure => {
     if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
       return
@@ -277,7 +241,7 @@ getSubscription()
 
 const oldQuery = route.query.searchQueryText ?? ''
 if (oldQuery !== null && oldQuery !== '') {
-  // `handleQueryChange` must be called after `filterHistoryDebounce` assigned
+  // `handleQueryChange` must be called after `filterChannelsDebounce` assigned
   handleQueryChange(oldQuery, true)
 }
 
@@ -292,6 +256,5 @@ onBeforeUnmount(() => {
 })
 
 const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
-
 </script>
 <style scoped src="./SubscribedChannels.css" />

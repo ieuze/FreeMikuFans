@@ -13,7 +13,6 @@ import Playlist from '../views/Playlist/Playlist.vue'
 import Channel from '../views/Channel/Channel.vue'
 import Watch from '../views/Watch/Watch.vue'
 import Hashtag from '../views/Hashtag/Hashtag.vue'
-import Post from '../views/Post.vue'
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -42,16 +41,14 @@ const router = createRouter({
       },
       component: SubscribedChannels
     },
-    ...(process.env.SUPPORTS_LOCAL_API
-      ? [{
-          path: '/trending',
-          name: 'trending',
-          meta: {
-            title: 'Trending'
-          },
-          component: Trending
-        }]
-      : []),
+    {
+      path: '/trending',
+      name: 'trending',
+      meta: {
+        title: 'Trending'
+      },
+      component: Trending
+    },
     {
       path: '/popular',
       name: 'popular',
@@ -134,13 +131,6 @@ const router = createRouter({
         title: 'Hashtag'
       },
       component: Hashtag
-    },
-    {
-      path: '/post/:id',
-      meta: {
-        title: 'Post',
-      },
-      component: Post
     }
   ],
   scrollBehavior(to, from, savedPosition) {

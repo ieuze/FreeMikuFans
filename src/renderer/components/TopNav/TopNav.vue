@@ -136,8 +136,7 @@ import store from '../../store/index'
 import { KeyboardShortcuts, MOBILE_WIDTH_THRESHOLD, SEARCH_RESULTS_DISPLAY_LIMIT } from '../../../constants'
 import { debounce, localizeAndAddKeyboardShortcutToActionTitle, openInternalPath } from '../../helpers/utils'
 import { translateWindowTitle } from '../../helpers/strings'
-import { clearLocalSearchSuggestionsSession, getLocalClip, getLocalSearchSuggestions } from '../../helpers/api/local'
-import { getClipInvidious, getInvidiousSearchSuggestions } from '../../helpers/api/invidious'
+import { getBilibiliSearchSuggestions } from '../../helpers/api/bilibili'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -149,6 +148,7 @@ const navigationHistoryDropdownOptions = shallowRef([])
 /** @type {import('vue').ShallowRef<string[]>} */
 const searchSuggestionsDataList = shallowRef([])
 const lastSuggestionQuery = ref('')
+let suggestionRequestId = 0
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideSearchBar = computed(() => store.getters.getHideSearchBar)
@@ -166,11 +166,9 @@ const expandCollapseSideBarLabel = computed(() => {
 const landingPage = computed(() => '/' + store.getters.getLandingPage)
 
 const headerLogoTitle = computed(() => {
+  const matchedRoute = router.getRoutes().find((r) => r.path === landingPage.value)
   return t('Go to page', {
-    page: translateWindowTitle(
-      router.getRoutes()
-        .find((route) => route.path === landingPage.value)
-        .meta.title)
+    page: translateWindowTitle(matchedRoute?.meta?.title ?? 'Subscriptions')
   })
 })
 
@@ -274,7 +272,7 @@ const activeDataList = computed(() => {
 
   if (enableSearchSuggestions.value) {
     for (const searchSuggestion of searchSuggestionsDataList.value) {
-      // prevent duplicate results between search history entries and YT search suggestions
+      // prevent duplicate results between search history entries and Bilibili search suggestions
       if (latestMatchingSearchHistoryNames.value.includes(searchSuggestion)) {
         continue
       }
@@ -335,7 +333,7 @@ async function setNavigationHistoryDropdownOptions() {
 
     const activeEntry = dropdownOptions.find(option => option.active)
 
-    if (pendingNavigationHistoryLabel) {
+    if (pendingNavigationHistoryLabel && activeEntry) {
       activeEntry.label = pendingNavigationHistoryLabel
     }
 
@@ -380,150 +378,101 @@ const searchSettings = computed(() => store.getters.getSearchSettings)
  * @param {object} options
  * @param {MouseEvent} options.event
  */
-function goToSearch(queryText, { event }) {
-  const doCreateNewWindow = event && event.shiftKey
-
-  if (window.innerWidth <= MOBILE_WIDTH_THRESHOLD) {
-    searchContainer.value.blur()
-    showSearchContainer.value = false
-  } else {
-    searchInput.value.blur()
+async function goToSearch(queryText, { event }) {
+  const trimmedQuery = (queryText || '').trim()
+  if (!trimmedQuery) {
+    return
   }
 
-  clearLocalSearchSuggestionsSession()
+  const doCreateNewWindow = Boolean(event && event.shiftKey)
 
-  store.dispatch('getYoutubeUrlInfo', queryText).then(async (result) => {
-    switch (result.urlType) {
-      case 'clip':
-      case 'video': {
-        let videoId, timestamp, playlistId
+  if (window.innerWidth <= MOBILE_WIDTH_THRESHOLD) {
+    searchContainer.value?.blur()
+    showSearchContainer.value = false
+  } else {
+    searchInput.value?.blur()
+  }
 
-        if (result.urlType === 'video') {
-          videoId = result.videoId
-          timestamp = result.timestamp
-          playlistId = result.playlistId
-        } else if (result.urlType === 'clip') {
-          const clipResult = await getClip(result.clipId)
-          videoId = clipResult.videoId
-          timestamp = clipResult.startTime
-        }
+  const result = await store.dispatch('getBilibiliUrlInfo', trimmedQuery)
+  const urlType = result?.urlType ?? result?.type ?? 'invalid_url'
 
-        const query = {}
-        if (timestamp) {
-          query.timestamp = timestamp
-        }
-        if (playlistId && playlistId.length > 0) {
-          query.playlistId = playlistId
-        }
-
-        openInternalPath({
-          path: `/watch/${videoId}`,
-          query,
-          doCreateNewWindow,
-          searchQueryText: queryText,
-        })
-        break
+  switch (urlType) {
+    case 'video': {
+      const query = {}
+      if (result.page && result.page > 1) {
+        query.p = String(result.page)
+      }
+      if (result.timestamp) {
+        query.timestamp = result.timestamp
+      }
+      if (result.playlistId && result.playlistId.length > 0) {
+        query.playlistId = result.playlistId
       }
 
-      case 'playlist': {
-        const { playlistId, query } = result
-
-        openInternalPath({
-          path: `/playlist/${playlistId}`,
-          query,
-          doCreateNewWindow,
-          searchQueryText: queryText,
-        })
-        break
-      }
-
-      case 'search': {
-        const { searchQuery, query } = result
-
-        openInternalPath({
-          path: `/search/${encodeURIComponent(searchQuery)}`,
-          query,
-          doCreateNewWindow,
-          searchQueryText: searchQuery,
-        })
-        break
-      }
-
-      case 'hashtag': {
-        const { hashtag } = result
-        openInternalPath({
-          path: `/hashtag/${encodeURIComponent(hashtag)}`,
-          doCreateNewWindow,
-          searchQueryText: `#${hashtag}`,
-        })
-
-        break
-      }
-
-      case 'post': {
-        const { postId, query } = result
-
-        openInternalPath({
-          path: `/post/${postId}`,
-          query,
-          doCreateNewWindow,
-          searchQueryText: queryText,
-        })
-        break
-      }
-
-      case 'channel': {
-        const { channelId, subPath, url } = result
-
-        openInternalPath({
-          path: `/channel/${channelId}/${subPath}`,
-          doCreateNewWindow,
-          query: {
-            url,
-          },
-          searchQueryText: queryText,
-        })
-        break
-      }
-
-      case 'trending':
-      case 'subscriptions':
-      case 'history':
-      case 'userplaylists':
-        openInternalPath({
-          path: `/${result.urlType}`,
-          doCreateNewWindow,
-          searchQueryText: queryText
-        })
-        break
-
-      case 'invalid_url':
-      default: {
-        openInternalPath({
-          path: `/search/${encodeURIComponent(queryText)}`,
-          query: {
-            prioritize: searchSettings.value.prioritize,
-            time: searchSettings.value.time,
-            type: searchSettings.value.type,
-            duration: searchSettings.value.duration,
-            // Array proxy cannot be cloned during IPC call
-            features: [...searchSettings.value.features],
-          },
-          doCreateNewWindow,
-          searchQueryText: queryText,
-        })
-      }
+      openInternalPath({
+        path: `/watch/${result.videoId}`,
+        query,
+        doCreateNewWindow,
+        searchQueryText: trimmedQuery,
+      })
+      break
     }
 
-    if (doCreateNewWindow) {
-      // Query text copied to new window = can be removed from current window
-      updateSearchInputText('')
+    case 'playlist': {
+      openInternalPath({
+        path: `/playlist/${result.playlistId}`,
+        query: result.query,
+        doCreateNewWindow,
+        searchQueryText: trimmedQuery,
+      })
+      break
     }
-  })
+
+    case 'search': {
+      const searchQuery = result.searchQuery ?? trimmedQuery
+      openInternalPath({
+        path: `/search/${encodeURIComponent(searchQuery)}`,
+        query: result.query,
+        doCreateNewWindow,
+        searchQueryText: searchQuery,
+      })
+      break
+    }
+
+    case 'channel': {
+      const subPath = result.subPath || 'videos'
+      openInternalPath({
+        path: `/channel/${result.channelId}/${subPath}`,
+        doCreateNewWindow,
+        searchQueryText: trimmedQuery,
+      })
+      break
+    }
+
+    case 'invalid_url':
+    default: {
+      openInternalPath({
+        path: `/search/${encodeURIComponent(trimmedQuery)}`,
+        query: {
+          prioritize: searchSettings.value.prioritize || 'totalrank',
+          type: searchSettings.value.type || 'video',
+          duration: searchSettings.value.duration || '0',
+        },
+        doCreateNewWindow,
+        searchQueryText: trimmedQuery,
+      })
+    }
+  }
+
+  if (doCreateNewWindow) {
+    // Query text copied to new window = can be removed from current window
+    updateSearchInputText('')
+  }
 }
 
 function clearLastSuggestionQuery() {
   lastSuggestionQuery.value = ''
+  searchSuggestionsDataList.value = []
 }
 
 /**
@@ -548,45 +497,28 @@ function getSearchSuggestionsDebounce(query) {
   }
 }
 
-/** @type {import('vue').ComputedRef<'local' | 'invidious'>} */
-const backendPreference = computed(() => store.getters.getBackendPreference)
-/** @type {import('vue').ComputedRef<boolean>} */
-const backendFallback = computed(() => store.getters.getBackendFallback)
-
 const debounceSearchResults = debounce(/** @param {string} query */(query) => {
-  if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-    getSearchSuggestionsInvidious(query)
-  } else {
-    getSearchSuggestionsLocal(query)
-  }
+  getSearchSuggestionsBilibili(query)
 }, 200)
 
 /**
  * @param {string} query
  */
-async function getSearchSuggestionsLocal(query) {
-  searchSuggestionsDataList.value = query.length > 0
-    ? await getLocalSearchSuggestions(query)
-    : []
-}
+async function getSearchSuggestionsBilibili(query) {
+  const currentReqId = ++suggestionRequestId
 
-async function getSearchSuggestionsInvidious(query) {
-  if (query === '') {
+  if (query.length === 0) {
     searchSuggestionsDataList.value = []
     return
   }
 
   try {
-    searchSuggestionsDataList.value = (await getInvidiousSearchSuggestions(query)).suggestions
+    const suggestions = await getBilibiliSearchSuggestions(query)
+    if (currentReqId === suggestionRequestId) {
+      searchSuggestionsDataList.value = Array.isArray(suggestions) ? suggestions : []
+    }
   } catch (err) {
     console.error(err)
-
-    if (process.env.SUPPORTS_LOCAL_API && backendFallback.value) {
-      console.error(
-        'Error gettings search suggestions.  Falling back to Local API'
-      )
-      getSearchSuggestionsLocal(query)
-    }
   }
 }
 
@@ -620,7 +552,7 @@ function handleKeyboardShortcuts(event) {
 
     // In order to prevent Klipper's "Synchronize contents of the clipboard
     // and the selection" feature from being triggered when running
-    // Chromium on KDE Plasma, it seems both focus() focus and
+    // Chromium on KDE Plasma, it seems both focus() and
     // select() have to be called asynchronously (see issue #2019).
     setTimeout(() => {
       searchInput.value?.focus()
@@ -637,36 +569,6 @@ function handleWindowResize() {
   if (previousWindowWidth !== window.innerWidth) {
     showSearchContainer.value = window.innerWidth > MOBILE_WIDTH_THRESHOLD
     previousWindowWidth = window.innerWidth
-  }
-}
-
-async function getClip(clipId) {
-  if (!process.env.SUPPORTS_LOCAL_API || backendPreference.value === 'invidious') {
-    try {
-      return await getClipInvidious(clipId)
-    } catch (err) {
-      console.error(err)
-
-      if (process.env.SUPPORTS_LOCAL_API && backendFallback.value) {
-        console.error(
-          'Error resolving clip URL.  Falling back to Local API'
-        )
-        return await getLocalClip(clipId)
-      }
-    }
-  } else {
-    try {
-      return await getLocalClip(clipId)
-    } catch (err) {
-      console.error(err)
-
-      if (backendFallback.value) {
-        console.error(
-          'Error resolving clip URL.  Falling back to Invidious API'
-        )
-        return await getClipInvidious(clipId)
-      }
-    }
   }
 }
 

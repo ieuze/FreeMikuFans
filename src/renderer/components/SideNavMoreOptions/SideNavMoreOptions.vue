@@ -54,7 +54,7 @@
         </p>
       </router-link>
       <router-link
-        v-if=" SUPPORTS_LOCAL_API && trendingVisible"
+        v-if="trendingVisible"
         class="navOption"
         :title="$t('Trending.Trending')"
         :aria-label="hideLabelsSideBar ? $t('Trending.Trending') : null"
@@ -200,16 +200,13 @@ import { useRouter } from 'vue-router'
 
 import store from '../../store/index'
 
-const SUPPORTS_LOCAL_API = process.env.SUPPORTS_LOCAL_API
-
 const openMoreOptions = ref(false)
 
 const menuRef = useTemplateRef('menuRef')
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const trendingVisible = computed(() => {
-  return !store.getters.getHideTrendingVideos &&
-    (store.getters.getBackendFallback || store.getters.getBackendPreference === 'local')
+  return !store.getters.getHideTrendingVideos
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */
@@ -219,8 +216,7 @@ const hideLabelsSideBar = computed(() => {
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const popularVisible = computed(() => {
-  return !store.getters.getHidePopularVideos &&
-    (store.getters.getBackendFallback || store.getters.getBackendPreference === 'invidious')
+  return !store.getters.getHidePopularVideos
 })
 
 const applyNavIconExpand = computed(() => {
