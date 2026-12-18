@@ -85,15 +85,58 @@ export function parseAllowedBiliRedirectUrl(rawUrl) {
   return null
 }
 
+const BILIBILI_MEDIA_CDN_EXACT_HOSTS = new Set([
+  'bilivideo.com',
+  'bilivideo.cn',
+  'szbdyd.com',
+  'mountaintoys.cn',
+  'acgvideo.com',
+])
+
+const BILIBILI_MEDIA_CDN_SUFFIXES = [
+  '.bilivideo.com',
+  '.bilivideo.cn',
+  '.szbdyd.com',
+  '.mountaintoys.cn',
+  '.acgvideo.com',
+]
+
+/**
+ * Returns true if the URL targets a Bilibili video/audio media CDN host
+ * (e.g. `*.bilivideo.com`, `*.bilivideo.cn`, `*.szbdyd.com`, `*.mountaintoys.cn`,
+ * `*.acgvideo.com`, or `*.akamaized.net` matching `/upos-` or `/upgcxcode/`).
+ * @param {string | URL} url
+ * @returns {boolean}
+ */
+export function isBilibiliMediaCdnUrl(url) {
+  const urlObj = url instanceof URL
+    ? url
+    : (typeof url === 'string' ? URL.parse(url) : null)
+  if (urlObj === null) {
+    return false
+  }
+
+  const host = urlObj.hostname.toLowerCase()
+
+  if (
+    BILIBILI_MEDIA_CDN_EXACT_HOSTS.has(host) ||
+    BILIBILI_MEDIA_CDN_SUFFIXES.some(suffix => host.endsWith(suffix))
+  ) {
+    return true
+  }
+
+  if (host.endsWith('.akamaized.net')) {
+    const href = urlObj.href
+    return href.includes('/upos-') || href.includes('/upgcxcode/')
+  }
+
+  return false
+}
+
 const BILIBILI_WEB_REQUEST_SUFFIXES = [
   '.bilibili.com',
   '.hdslb.com',
-  '.bilivideo.com',
-  '.bilivideo.cn',
   '.biliplus.com',
-  '.mountaintoys.cn',
-  '.szbdyd.com',
-  '.acgvideo.com',
   '.b23.tv',
 ]
 
@@ -115,10 +158,5 @@ export function isBilibiliWebRequestUrl(urlObj) {
     return true
   }
 
-  if (host.endsWith('.akamaized.net')) {
-    const href = urlObj.href
-    return href.includes('/upos-') || href.includes('/upgcxcode/')
-  }
-
-  return false
+  return isBilibiliMediaCdnUrl(urlObj)
 }

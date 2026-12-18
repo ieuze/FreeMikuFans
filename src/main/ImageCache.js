@@ -4,15 +4,29 @@ const CLEANUP_INTERVAL = 300_000
 // images expire after 2 hours if no expiry information is found in the http headers
 const FALLBACK_MAX_AGE = 7200
 
-export class ImageCache {
-  constructor() {
-    this._cache = new Map()
+// cap in-memory image cache size to prevent unbounded memory growth
+const MAX_CACHE_ENTRIES = 500
 
-    setInterval(this._cleanup.bind(this), CLEANUP_INTERVAL)
+export class ImageCache {
+  constructor(maxEntries = MAX_CACHE_ENTRIES) {
+    this._cache = new Map()
+    this._maxEntries = maxEntries
+
+    const timer = setInterval(this._cleanup.bind(this), CLEANUP_INTERVAL)
+    timer.unref?.()
   }
 
   add(url, mimeType, data, expiry) {
+    if (this._cache.has(url)) {
+      this._cache.delete(url)
+    }
+
     this._cache.set(url, { mimeType, data, expiry })
+
+    while (this._cache.size > this._maxEntries) {
+      const oldestKey = this._cache.keys().next().value
+      this._cache.delete(oldestKey)
+    }
   }
 
   has(url) {
@@ -26,6 +40,10 @@ export class ImageCache {
       // this should never happen as the `has` method should be used to check for the existence first
       throw new Error(`No image cache entry for ${url}`)
     }
+
+    // refresh LRU recency
+    this._cache.delete(url)
+    this._cache.set(url, entry)
 
     return {
       data: entry.data,
@@ -84,8 +102,7 @@ export function getImageRequestHeaders(url) {
     const host = parsed.hostname.toLowerCase()
     if (host === 'hdslb.com' || host.endsWith('.hdslb.com')) {
       return {
-        Referer: 'https://www.bilibili.com/',
-        Origin: 'https://www.bilibili.com'
+        Referer: 'https://www.bilibili.com/'
       }
     }
   }

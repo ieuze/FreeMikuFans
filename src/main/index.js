@@ -30,6 +30,7 @@ import packageDetails from '../../package.json'
 import { handleOpenInExternalPlayer } from './externalPlayer'
 import {
   isFreeTubeUrl,
+  isBilibiliMediaCdnUrl,
   isBilibiliWebRequestUrl,
   parseAllowedBiliRedirectUrl,
   parseAllowedBiliUrl,
@@ -313,6 +314,11 @@ function runApp() {
     app.commandLine.appendSwitch('disable-gpu')
   }
 
+  // Prevent Chromium from silently upgrading HTTP/1.1 / H2 media range sockets (notably
+  // Akamai *.akamaized.net) to HTTP/3 (QUIC), which can respond with HTTP 200 OK streaming
+  // the entire file on a Range request and freeze Shaka Player's buffer.
+  app.commandLine.appendSwitch('disable-quic')
+
   // Skip OS protocol registration when launched with --user-data-dir (e.g. isolated E2E runs)
   if (!hasCustomUserDataDir) {
     // See: https://stackoverflow.com/questions/45570589/electron-protocol-handler-not-working-on-windows
@@ -583,10 +589,22 @@ function runApp() {
     }
 
     const onBeforeSendHeadersRequestFilter = {
-      urls: ['https://*/*', 'http://*/*'],
+      urls: [
+        '*://*.bilibili.com/*',
+        '*://*.hdslb.com/*',
+        '*://*.bilivideo.com/*',
+        '*://*.bilivideo.cn/*',
+        '*://*.akamaized.net/*',
+        '*://*.biliplus.com/*',
+        '*://*.mountaintoys.cn/*',
+        '*://*.szbdyd.com/*',
+        '*://*.acgvideo.com/*',
+        '*://*.b23.tv/*',
+        'https://ipwho.is/*',
+      ],
       types: ['xhr', 'media', 'image']
     }
-    session.defaultSession.webRequest.onBeforeSendHeaders(onBeforeSendHeadersRequestFilter, ({ requestHeaders, url }, callback) => {
+    session.defaultSession.webRequest.onBeforeSendHeaders(onBeforeSendHeadersRequestFilter, ({ requestHeaders, url, resourceType }, callback) => {
       const urlObj = new URL(url)
 
       if (isBilibiliWebRequestUrl(urlObj)) {
@@ -602,7 +620,9 @@ function runApp() {
         }
 
         setHeaderCaseInsensitive(requestHeaders, 'Referer', customReferer || 'https://www.bilibili.com/')
-        setHeaderCaseInsensitive(requestHeaders, 'Origin', 'https://www.bilibili.com')
+        if (resourceType !== 'image') {
+          setHeaderCaseInsensitive(requestHeaders, 'Origin', 'https://www.bilibili.com')
+        }
 
         if (customUA) {
           setHeaderCaseInsensitive(requestHeaders, 'User-Agent', customUA)
@@ -616,15 +636,21 @@ function runApp() {
       callback({ requestHeaders })
     })
 
-    // Strip set-cookie and restrictive headers on Bilibili responses so Chromium does not
-    // persist tracking cookies that interfere with anonymous requests and comments
+    // Strip set-cookie/restrictive headers on *.bilibili.com responses (so Chromium does not
+    // persist tracking cookies), and strip alt-svc on Bilibili video/audio CDN hosts so
+    // Chromium cannot upgrade media range sockets to broken HTTP/3 endpoints.
+    // Restrict `types` so main-process net.request ('other') calls are not redundantly intercepted.
     const bilibiliResponseFilter = {
       urls: [
-        'https://*.bilibili.com/*',
-        'http://*.bilibili.com/*',
-        'https://bilibili.com/*',
-        'http://bilibili.com/*',
-      ]
+        '*://*.bilibili.com/*',
+        '*://*.bilivideo.com/*',
+        '*://*.bilivideo.cn/*',
+        '*://*.akamaized.net/*',
+        '*://*.szbdyd.com/*',
+        '*://*.mountaintoys.cn/*',
+        '*://*.acgvideo.com/*',
+      ],
+      types: ['xhr', 'media', 'image']
     }
 
     const strippedBiliResponseHeaders = new Set([
@@ -635,11 +661,24 @@ function runApp() {
       'reporting-endpoints',
     ])
 
-    session.defaultSession.webRequest.onHeadersReceived(bilibiliResponseFilter, ({ responseHeaders }, callback) => {
+    session.defaultSession.webRequest.onHeadersReceived(bilibiliResponseFilter, ({ responseHeaders, url }, callback) => {
       if (responseHeaders) {
-        for (const headerName of Object.keys(responseHeaders)) {
-          if (strippedBiliResponseHeaders.has(headerName.toLowerCase())) {
-            delete responseHeaders[headerName]
+        const urlObj = URL.parse(url)
+        if (urlObj !== null) {
+          const host = urlObj.hostname.toLowerCase()
+          const isBiliDomain = host === 'bilibili.com' || host.endsWith('.bilibili.com')
+          const isMediaCdn = isBilibiliMediaCdnUrl(urlObj)
+
+          if (isBiliDomain || isMediaCdn) {
+            for (const headerName of Object.keys(responseHeaders)) {
+              const lower = headerName.toLowerCase()
+              if (
+                (isBiliDomain && strippedBiliResponseHeaders.has(lower)) ||
+                (isMediaCdn && lower === 'alt-svc')
+              ) {
+                delete responseHeaders[headerName]
+              }
+            }
           }
         }
       }
@@ -672,7 +711,8 @@ function runApp() {
           const newRequest = net.request({
             method: request.method,
             url,
-            headers
+            headers,
+            priority: 'medium'
           })
 
           // Electron doesn't allow certain headers to be set:
@@ -1276,16 +1316,46 @@ function runApp() {
     'cookie2',
   ])
 
+  const VALID_NET_REQUEST_PRIORITIES = new Set([
+    'throttled',
+    'idle',
+    'lowest',
+    'low',
+    'medium',
+    'highest',
+  ])
+
+  /**
+   * Normalizes a request priority to a valid Electron/Chromium `net.request` priority.
+   * Electron recognizes `throttled | idle | lowest | low | medium | highest` (any other
+   * string such as `'high'` silently falls back to Chromium's `'idle'` default).
+   *
+   * @param {string | undefined} priority
+   * @returns {'throttled' | 'idle' | 'lowest' | 'low' | 'medium' | 'highest'}
+   */
+  function resolveNetRequestPriority(priority) {
+    if (typeof priority === 'string') {
+      const normalized = priority.toLowerCase()
+      if (normalized === 'high') {
+        return 'highest'
+      }
+      if (VALID_NET_REQUEST_PRIORITIES.has(normalized)) {
+        return /** @type {'throttled' | 'idle' | 'lowest' | 'low' | 'medium' | 'highest'} */ (normalized)
+      }
+    }
+    return 'highest'
+  }
+
   /**
    * Executes a single HTTP(S) request through Electron's `net.request` bound to `session.defaultSession`
    * so configured proxy settings are always honored, while setting `useSessionCookies: false` and
    * `redirect: 'manual'` so explicit headers/cookies and redirect targets stay strictly controlled.
    *
    * @param {string} targetUrl
-   * @param {{ method?: string, headers?: Record<string, string>, body?: string | null, timeoutMs?: number }} [options]
+   * @param {{ method?: string, headers?: Record<string, string>, body?: string | null, timeoutMs?: number, priority?: string }} [options]
    * @returns {Promise<{ ok: boolean, status: number, redirectUrl: string | null, headers: Record<string, string>, body: Buffer }>}
    */
-  function performBiliNetRequest(targetUrl, { method = 'GET', headers = {}, body = null, timeoutMs = 30_000 } = {}) {
+  function performBiliNetRequest(targetUrl, { method = 'GET', headers = {}, body = null, timeoutMs = 30_000, priority } = {}) {
     return new Promise((resolve, reject) => {
       const req = net.request({
         method,
@@ -1294,6 +1364,7 @@ function runApp() {
         useSessionCookies: false,
         redirect: 'manual',
         referrerPolicy: 'unsafe-url',
+        priority: resolveNetRequestPriority(priority),
       })
 
       let settled = false
@@ -1425,6 +1496,7 @@ function runApp() {
         headers: requestHeaders,
         body,
         timeoutMs: 30_000,
+        priority: options.priority,
       })
 
       if (!response.redirectUrl) {
@@ -2343,14 +2415,12 @@ function runApp() {
 
     await Promise.allSettled([
       baseHandlers.compactAllDatastores(),
-      session.defaultSession.clearCache(),
       session.defaultSession.clearStorageData({
         storages: [
           'appcache',
           'cookies',
           'filesystem',
           'indexdb',
-          'shadercache',
           'websql',
           'serviceworkers',
           'cachestorage'
