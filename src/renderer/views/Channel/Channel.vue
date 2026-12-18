@@ -375,10 +375,22 @@ function currentOrFirstTab(tab) {
 
 async function getChannelInfoBilibili() {
   isLoading.value = true
+  isVideosLoading.value = true
   const expectedId = id.value
+  const expectedSort = videoSortBy.value
+  const initialOrder = expectedSort === 'popular' ? 'click' : 'pubdate'
+
+  // Fire channel profile (`card`) and initial uploads (`archive/cursor`) in parallel
+  const infoPromise = getBilibiliChannelInfo(expectedId)
+  const initialVideosPromise = getBilibiliChannelVideos(expectedId, {
+    order: initialOrder,
+    cursorAid: null,
+  })
+    .then(response => ({ ok: true, response }))
+    .catch(err => ({ ok: false, err }))
 
   try {
-    const info = await getBilibiliChannelInfo(id.value)
+    const info = await infoPromise
     if (expectedId !== id.value) {
       return
     }
@@ -417,7 +429,7 @@ async function getChannelInfoBilibili() {
     showSearchBar.value = true
     isLoading.value = false
 
-    fetchChannelVideos(false)
+    finalizeInitialChannelVideos(initialVideosPromise, expectedId, expectedSort)
 
     if (currentTab.value === 'playlists' && !hideChannelPlaylists.value) {
       fetchChannelCollections(false)
@@ -427,11 +439,64 @@ async function getChannelInfoBilibili() {
       return
     }
 
+    isVideosLoading.value = false
     setErrorMessage(err?.message || String(err))
     console.error(err)
     showToast(`${t('Video.Bilibili Error')}: ${err}`, 10000, () => {
       copyToClipboard(String(err))
     })
+  }
+}
+
+/**
+ * Apply channel videos API response to reactive state and subscription cache.
+ * @param {{ videos?: any[], hasNext?: boolean, nextAid?: string | null } | null | undefined} response
+ * @param {{ loadMore: boolean, expectedId: string, expectedSort: string }} ctx
+ */
+function applyChannelVideosResponse(response, { loadMore, expectedId, expectedSort }) {
+  const videos = Array.isArray(response?.videos) ? response.videos : []
+
+  if (loadMore) {
+    latestVideos.value = latestVideos.value.concat(videos)
+  } else {
+    latestVideos.value = videos
+  }
+
+  videoHasNext.value = Boolean(response?.hasNext)
+  videoNextAid.value = response?.nextAid ?? null
+
+  if (isSubscribedInAnyProfile.value && !loadMore && latestVideos.value.length > 0 && expectedSort === 'newest') {
+    store.dispatch('updateSubscriptionVideosCacheByChannel', {
+      channelId: expectedId,
+      videos: latestVideos.value
+    })
+  }
+}
+
+/**
+ * Consume the parallel initial `getBilibiliChannelVideos` promise after channel profile resolves.
+ * @param {Promise<{ ok: true, response: any } | { ok: false, err: any }>} videosPromise
+ * @param {string} expectedId
+ * @param {string} expectedSort
+ */
+async function finalizeInitialChannelVideos(videosPromise, expectedId, expectedSort) {
+  try {
+    const result = await videosPromise
+    if (expectedId !== id.value || expectedSort !== videoSortBy.value) {
+      return
+    }
+    if (result.ok) {
+      applyChannelVideosResponse(result.response, { loadMore: false, expectedId, expectedSort })
+    } else {
+      console.error(result.err)
+      showToast(`${t('Video.Bilibili Error')}: ${result.err}`, 10000, () => {
+        copyToClipboard(String(result.err))
+      })
+    }
+  } finally {
+    if (expectedId === id.value && expectedSort === videoSortBy.value) {
+      isVideosLoading.value = false
+    }
   }
 }
 
@@ -455,23 +520,7 @@ async function fetchChannelVideos(loadMore = false) {
       return
     }
 
-    const videos = Array.isArray(response?.videos) ? response.videos : []
-
-    if (loadMore) {
-      latestVideos.value = latestVideos.value.concat(videos)
-    } else {
-      latestVideos.value = videos
-    }
-
-    videoHasNext.value = Boolean(response?.hasNext)
-    videoNextAid.value = response?.nextAid ?? null
-
-    if (isSubscribedInAnyProfile.value && !loadMore && latestVideos.value.length > 0 && expectedSort === 'newest') {
-      store.dispatch('updateSubscriptionVideosCacheByChannel', {
-        channelId: id.value,
-        videos: latestVideos.value
-      })
-    }
+    applyChannelVideosResponse(response, { loadMore, expectedId, expectedSort })
   } catch (err) {
     console.error(err)
     showToast(`${t('Video.Bilibili Error')}: ${err}`, 10000, () => {

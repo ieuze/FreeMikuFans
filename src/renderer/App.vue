@@ -24,12 +24,7 @@
         v-slot="{ Component }"
         class="routerView"
       >
-        <Transition
-          mode="out-in"
-          name="fade"
-        >
-          <component :is="Component" />
-        </Transition>
+        <component :is="Component" />
       </RouterView>
     </FtFlexBox>
     <FtPrompt
@@ -80,7 +75,7 @@ import store from './store/index'
 import { openExternalLink, openInternalPath, showToast } from './helpers/utils'
 import { translateWindowTitle } from './helpers/strings'
 import { loadLocale } from './i18n/index'
-import { setUserSessdata } from './helpers/api/bilibili'
+import { prewarmBilibiliSession, setUserSessdata } from './helpers/api/bilibili'
 
 const APP_NAME = 'FreeMikuFans'
 
@@ -422,6 +417,9 @@ watch(locale, (value) => {
 // en-US is the fallback locale, which means we always need it
 // regardless of the user's settings so we can already start loading it now
 loadLocale('en-US')
+
+// Eagerly warm visitor cookies + WBI keys in parallel while app settings/profiles load
+prewarmBilibiliSession()
 
 /**
  * Transforms dragged in-app URLs into Bilibili ones, so they can be dragged into other applications.

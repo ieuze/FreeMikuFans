@@ -254,7 +254,7 @@ export function decodeDmSegMobileReply(buffer) {
       if (dm.mode !== 8 && dm.content) {
         dm.colorHex = '#' + (dm.color & 0xffffff).toString(16).padStart(6, '0')
         dm.timeSec = dm.progress / 1000
-        elems.push(dm)
+        elems.push(Object.freeze(dm))
       }
     }
   }
@@ -354,7 +354,7 @@ export function parseDanmakuXml(xmlString) {
     const content = normalizeDanmakuContent(mode, rawText)
     if (!content) continue
 
-    elems.push({
+    elems.push(Object.freeze({
       id: idStr,
       idStr,
       progress,
@@ -370,7 +370,7 @@ export function parseDanmakuXml(xmlString) {
       action: '',
       pool,
       attr: 0,
-    })
+    }))
   }
 
   elems.sort((a, b) => a.progress - b.progress)

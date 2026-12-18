@@ -244,6 +244,58 @@ export function fixUrl(url) {
 }
 
 /**
+ * Append Bilibili CDN WebP resize suffix (`@Ww_Hh_1c.webp` or `@Ww.webp`) to eligible `*.hdslb.com` URLs.
+ * Leaves `.gif`, non-hdslb hosts, already-resized (`@`), query-signed (`?`), fragment (`#`), `data:`, and `app://` URLs untouched.
+ * @param {string | null | undefined} url
+ * @param {{ width?: number, height?: number, crop?: boolean, format?: string }} [options]
+ * @returns {string}
+ */
+export function resizeBiliImage(url, { width, height, crop = true, format = 'webp' } = {}) {
+  const normalized = fixUrl(url)
+  if (!normalized) return ''
+
+  const w = Number.isFinite(Number(width)) && Number(width) > 0 ? Math.round(Number(width)) : 0
+  const h = Number.isFinite(Number(height)) && Number(height) > 0 ? Math.round(Number(height)) : 0
+  if (!w && !h) return normalized
+
+  if (normalized.includes('?') || normalized.includes('#') || normalized.includes('@')) {
+    return normalized
+  }
+
+  let parsed
+  try {
+    parsed = new URL(normalized)
+  } catch {
+    return normalized
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return normalized
+  }
+
+  const host = parsed.hostname.toLowerCase()
+  if (!host.endsWith('.hdslb.com')) {
+    return normalized
+  }
+
+  if (!/\.(?:jpe?g|png|webp)$/i.test(parsed.pathname)) {
+    return normalized
+  }
+
+  const safeFormat = typeof format === 'string' && /^[\da-z]+$/i.test(format)
+    ? format.toLowerCase()
+    : 'webp'
+
+  if (w && h) {
+    return `${normalized}@${w}w_${h}h${crop ? '_1c' : ''}.${safeFormat}`
+  }
+  if (w) {
+    return `${normalized}@${w}w.${safeFormat}`
+  }
+  return `${normalized}@${h}h.${safeFormat}`
+}
+
+/**
  * Parse a Bilibili duration string (`"2:38"`, `"1:02:38"`, `"45"`) or number into integer seconds.
  * @param {string | number | null | undefined} str
  * @returns {number}
@@ -465,11 +517,99 @@ class DeviceForger {
 
 const deviceForger = new DeviceForger()
 
-// ---- User SESSDATA & Real Visitor Cookie Bootstrap ----
+// ---- User SESSDATA, Session Persistence & Parallel Visitor Cookie Bootstrap ----
+
+const VISITOR_STORAGE_KEY = 'fmf_bili_visitor_v1'
+const WBI_STORAGE_KEY = 'fmf_bili_wbi_v1'
+const STORAGE_MIN_TTL_MS = 60 * 1000
 
 let userCookieFragment = ''
 let visitorCookieState = null
 let cookieBootstrapPromise = null
+let syntheticLocalCookie = ''
+
+function readStorageJson(key) {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') return null
+    const raw = globalThis.localStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeStorageJson(key, value) {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') return
+    globalThis.localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Ignore quota or non-browser storage errors
+  }
+}
+
+function removeStorageKey(key) {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') return
+    globalThis.localStorage.removeItem(key)
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadPersistedVisitorCookies() {
+  const parsed = readStorageJson(VISITOR_STORAGE_KEY)
+  if (!parsed) return null
+
+  const valid =
+    typeof parsed.buvid3 === 'string' &&
+    parsed.buvid3.length > 0 &&
+    typeof parsed.cookieStr === 'string' &&
+    parsed.cookieStr.length > 0 &&
+    typeof parsed.expiresAt === 'number' &&
+    Number.isFinite(parsed.expiresAt) &&
+    parsed.expiresAt > Date.now() + STORAGE_MIN_TTL_MS
+
+  if (!valid) {
+    removeStorageKey(VISITOR_STORAGE_KEY)
+    return null
+  }
+
+  return parsed
+}
+
+function getValidVisitorCookieState() {
+  const now = Date.now()
+  if (visitorCookieState && visitorCookieState.expiresAt > now) {
+    return visitorCookieState
+  }
+  const persisted = loadPersistedVisitorCookies()
+  if (persisted) {
+    visitorCookieState = persisted
+    return visitorCookieState
+  }
+  return null
+}
+
+function getSyntheticLocalCookie() {
+  if (!syntheticLocalCookie) {
+    const seg = (n) => randomHex(n).toUpperCase()
+    const ts = Math.floor(Date.now() / 1000)
+    const buvid3 = `${seg(4)}-${seg(2)}-${seg(2)}-${seg(2)}-${seg(6)}${String(Date.now() % 100000).padStart(5, '0')}infoc`
+    const bLsid = `${randomHex(32).toUpperCase()}_${Date.now().toString(16).toUpperCase()}`
+    const uuid = getFpUuid()
+    const buvidFp = randomHex(16)
+    syntheticLocalCookie = buildCookieString({
+      buvid3,
+      b_nut: String(ts),
+      b_lsid: bLsid,
+      _uuid: uuid,
+      buvid_fp: buvidFp,
+    })
+  }
+  return syntheticLocalCookie
+}
 
 /**
  * Configure optional user Bilibili SESSDATA cookie (called by Vuex settings module).
@@ -603,14 +743,34 @@ async function bootstrapVisitorCookies() {
 
   let buvid3 = ''
   let buvid4 = ''
-  let bNut = String(Math.floor(Date.now() / 1000))
+  const ts = Math.floor(Date.now() / 1000)
+  let bNut = String(ts)
 
-  try {
-    const spiRes = await transportFetch(SPI_URL, {
-      method: 'GET',
+  const spiPromise = transportFetch(SPI_URL, {
+    method: 'GET',
+    headers: baseHeaders,
+    responseType: 'json',
+  })
+
+  const ticketPromise = (async () => {
+    const hexsign = await hmacSha256Hex(TICKET_HMAC_KEY, `ts${ts}`)
+    const ticketUrl = `${GEN_WEB_TICKET_URL}?key_id=ec02&hexsign=${hexsign}&context[ts]=${ts}&csrf=`
+    return await transportFetch(ticketUrl, {
+      method: 'POST',
       headers: baseHeaders,
       responseType: 'json',
     })
+  })()
+
+  // Opportunistically warm WBI keys in parallel on cold start (zero extra RTT!)
+  if (!hasValidWbiKeys() && !wbiKeysPromise) {
+    fetchWbiKeys(false).catch(() => {})
+  }
+
+  const [spiResult, ticketResult] = await Promise.allSettled([spiPromise, ticketPromise])
+
+  if (spiResult.status === 'fulfilled') {
+    const spiRes = spiResult.value
     if (spiRes.ok && spiRes.data?.code === 0 && spiRes.data?.data) {
       buvid3 = spiRes.data.data.b_3 || ''
       buvid4 = spiRes.data.data.b_4 || ''
@@ -622,8 +782,8 @@ async function bootstrapVisitorCookies() {
         }
       }
     }
-  } catch (err) {
-    console.warn('Bilibili SPI cookie bootstrap failed:', err)
+  } else {
+    console.warn('Bilibili SPI cookie bootstrap failed:', spiResult.reason)
   }
 
   const cookieParts = {
@@ -637,21 +797,8 @@ async function bootstrapVisitorCookies() {
 
   let expiresAt = Date.now() + 2 * 3600 * 1000
 
-  try {
-    const ts = Math.floor(Date.now() / 1000)
-    const hexsign = await hmacSha256Hex(TICKET_HMAC_KEY, `ts${ts}`)
-    const ticketUrl = `${GEN_WEB_TICKET_URL}?key_id=ec02&hexsign=${hexsign}&context[ts]=${ts}&csrf=`
-    const partialCookie = buildCookieString(cookieParts)
-
-    const ticketRes = await transportFetch(ticketUrl, {
-      method: 'POST',
-      headers: {
-        ...baseHeaders,
-        ...(partialCookie ? { Cookie: partialCookie } : {}),
-      },
-      responseType: 'json',
-    })
-
+  if (ticketResult.status === 'fulfilled') {
+    const ticketRes = ticketResult.value
     if (ticketRes.ok && ticketRes.data?.code === 0 && ticketRes.data?.data?.ticket) {
       const { ticket, created_at: createdAt, ttl } = ticketRes.data.data
       const ticketExpires = (Number(createdAt) || ts) + (Number(ttl) || 259200)
@@ -660,8 +807,8 @@ async function bootstrapVisitorCookies() {
       // Refresh 5 minutes before expiry
       expiresAt = (ticketExpires - 300) * 1000
     }
-  } catch (err) {
-    console.warn('Bilibili GenWebTicket bootstrap failed:', err)
+  } else {
+    console.warn('Bilibili GenWebTicket bootstrap failed:', ticketResult.reason)
   }
 
   const cookieStr = buildCookieString(cookieParts)
@@ -675,15 +822,25 @@ async function bootstrapVisitorCookies() {
     cookieStr,
     expiresAt,
   }
+
+  if (buvid3) {
+    writeStorageJson(VISITOR_STORAGE_KEY, visitorCookieState)
+  }
+
   return visitorCookieState
 }
 
 async function ensureVisitorCookies(forceRefresh = false) {
-  if (!forceRefresh && visitorCookieState && visitorCookieState.expiresAt > Date.now()) {
-    return visitorCookieState
+  if (!forceRefresh) {
+    const valid = getValidVisitorCookieState()
+    if (valid) {
+      return valid
+    }
   }
   if (forceRefresh) {
     visitorCookieState = null
+    syntheticLocalCookie = ''
+    removeStorageKey(VISITOR_STORAGE_KEY)
     deviceForger.regenerate()
   }
   if (!cookieBootstrapPromise) {
@@ -692,6 +849,22 @@ async function ensureVisitorCookies(forceRefresh = false) {
     })
   }
   return await cookieBootstrapPromise
+}
+
+/**
+ * Non-blocking eager warm-up of Bilibili visitor cookies (`spi` + `GenWebTicket`) and WBI keys (`nav`)
+ * in parallel. Uses persisted `localStorage` caches when fresh (0 RTT on warm restarts).
+ * @returns {Promise<void>}
+ */
+export async function prewarmBilibiliSession() {
+  try {
+    await Promise.allSettled([
+      ensureVisitorCookies(false),
+      fetchWbiKeys(false),
+    ])
+  } catch {
+    // Best-effort eager warm-up
+  }
 }
 
 async function buildRequestHeaders({ cookieMode = 'visitor', referer = `${BILI_WWW}/`, extraHeaders = {} } = {}) {
@@ -704,7 +877,15 @@ async function buildRequestHeaders({ cookieMode = 'visitor', referer = `${BILI_W
     ...extraHeaders,
   }
 
-  if (cookieMode === 'visitor') {
+  if (cookieMode === 'visitor-fast') {
+    const cached = getValidVisitorCookieState()
+    if (cached?.cookieStr) {
+      headers.Cookie = cached.cookieStr
+    } else {
+      headers.Cookie = getSyntheticLocalCookie()
+      prewarmBilibiliSession()
+    }
+  } else if (cookieMode === 'visitor') {
     const cookies = await ensureVisitorCookies(false)
     if (cookies.cookieStr) {
       headers.Cookie = cookies.cookieStr
@@ -726,7 +907,7 @@ async function buildRequestHeaders({ cookieMode = 'visitor', referer = `${BILI_W
  * @param {string} url
  * @param {{
  *   method?: 'GET' | 'POST',
- *   cookieMode?: 'visitor' | 'user' | 'none',
+ *   cookieMode?: 'visitor' | 'visitor-fast' | 'user' | 'none',
  *   referer?: string,
  *   responseType?: 'json' | 'text' | 'arrayBuffer',
  *   inflateRaw?: boolean,
@@ -761,7 +942,7 @@ async function biliRequest(url, options = {}) {
  * Execute a Bilibili JSON API GET expecting `{ code: 0, data }`.
  * @param {string} url
  * @param {{
- *   cookieMode?: 'visitor' | 'user' | 'none',
+ *   cookieMode?: 'visitor' | 'visitor-fast' | 'user' | 'none',
  *   referer?: string,
  *   extraHeaders?: Record<string, string>,
  *   allowCodes?: number[]
@@ -806,6 +987,43 @@ async function biliApiGet(url, options = {}) {
 
 let wbiKeysCache = { imgKey: '', subKey: '', expiresAt: 0 }
 let wbiKeysPromise = null
+
+function loadPersistedWbiKeys() {
+  const parsed = readStorageJson(WBI_STORAGE_KEY)
+  if (!parsed) return null
+
+  const valid =
+    typeof parsed.imgKey === 'string' &&
+    parsed.imgKey.length > 0 &&
+    typeof parsed.subKey === 'string' &&
+    parsed.subKey.length > 0 &&
+    typeof parsed.expiresAt === 'number' &&
+    Number.isFinite(parsed.expiresAt) &&
+    parsed.expiresAt > Date.now() + STORAGE_MIN_TTL_MS
+
+  if (!valid) {
+    removeStorageKey(WBI_STORAGE_KEY)
+    return null
+  }
+
+  return {
+    imgKey: parsed.imgKey,
+    subKey: parsed.subKey,
+    expiresAt: parsed.expiresAt,
+  }
+}
+
+function hasValidWbiKeys() {
+  if (wbiKeysCache.expiresAt > Date.now() && wbiKeysCache.imgKey && wbiKeysCache.subKey) {
+    return true
+  }
+  const persisted = loadPersistedWbiKeys()
+  if (persisted) {
+    wbiKeysCache = persisted
+    return true
+  }
+  return false
+}
 
 export function getMixinKey(imgKey, subKey) {
   const raw = imgKey + subKey
@@ -857,19 +1075,47 @@ export function signWbiParams(params, mixinKey, wts = Math.floor(Date.now() / 10
 }
 
 export async function fetchWbiKeys(forceRefresh = false) {
-  if (!forceRefresh && wbiKeysCache.expiresAt > Date.now() && wbiKeysCache.imgKey && wbiKeysCache.subKey) {
+  if (!forceRefresh && hasValidWbiKeys()) {
     return { imgKey: wbiKeysCache.imgKey, subKey: wbiKeysCache.subKey }
   }
   if (forceRefresh) {
     wbiKeysCache = { imgKey: '', subKey: '', expiresAt: 0 }
+    removeStorageKey(WBI_STORAGE_KEY)
   }
   if (!wbiKeysPromise) {
     wbiKeysPromise = (async () => {
-      // Note: /x/web-interface/nav returns code -101 ("未登录") anonymously while still populating wbi_img
-      const json = await biliApiGet(WBI_NAV_URL, {
-        cookieMode: 'visitor',
-        allowCodes: [-101],
-      })
+      // Note: /x/web-interface/nav returns code -101 ("未登录") anonymously while still populating wbi_img,
+      // and does NOT require waiting for spi/GenWebTicket first — enabling parallel cold bootstrap!
+      const cachedCookies = getValidVisitorCookieState()
+      const navHeaders = {
+        'User-Agent': deviceForger.getUserAgent(),
+        Referer: `${BILI_WWW}/`,
+        Origin: BILI_WWW,
+        Accept: 'application/json, text/plain, */*',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        ...(cachedCookies?.cookieStr ? { Cookie: cachedCookies.cookieStr } : {}),
+      }
+
+      let json = null
+      try {
+        const res = await transportFetch(WBI_NAV_URL, {
+          method: 'GET',
+          headers: navHeaders,
+          responseType: 'json',
+        })
+        if (res.ok && res.data && typeof res.data === 'object' && (res.data.code === 0 || res.data.code === -101)) {
+          json = res.data
+        }
+      } catch {
+        // Fallback below with full visitor cookies
+      }
+
+      if (!json) {
+        json = await biliApiGet(WBI_NAV_URL, {
+          cookieMode: 'visitor',
+          allowCodes: [-101],
+        })
+      }
 
       const imgUrl = json.data?.wbi_img?.img_url
       const subUrl = json.data?.wbi_img?.sub_url
@@ -892,6 +1138,7 @@ export async function fetchWbiKeys(forceRefresh = false) {
         subKey,
         expiresAt: Date.now() + 2 * 3600 * 1000,
       }
+      writeStorageJson(WBI_STORAGE_KEY, wbiKeysCache)
       return { imgKey, subKey }
     })().finally(() => {
       wbiKeysPromise = null
@@ -967,8 +1214,10 @@ async function biliWbiGet(baseUrl, buildParams, options = {}) {
     (res.ok && res.data && res.data.code === -352)
 
   if (needsRetry && cookieMode !== 'none') {
-    await ensureVisitorCookies(true)
-    await fetchWbiKeys(true)
+    await Promise.all([
+      ensureVisitorCookies(true),
+      fetchWbiKeys(true),
+    ])
     const retryUrl = await encWbi(baseUrl, buildParams())
     const retryRes = await biliRequest(retryUrl, {
       cookieMode,
@@ -1006,18 +1255,53 @@ async function biliWbiGet(baseUrl, buildParams, options = {}) {
   throw err
 }
 
-// ---- Video Normalization Helpers ----
+// ---- Video Metadata Hints LRU & Normalization Helpers ----
+
+const VIDEO_META_HINTS_MAX = 500
+const videoMetaHints = new Map()
+
+function rememberVideoMetaHint(bvid, aid, cid) {
+  if (!bvid || typeof bvid !== 'string') return
+  const numAid = Number(aid)
+  const numCid = Number(cid)
+  if (!Number.isFinite(numAid) || numAid <= 0 || !Number.isFinite(numCid) || numCid <= 0) {
+    return
+  }
+  if (videoMetaHints.has(bvid)) {
+    videoMetaHints.delete(bvid)
+  } else if (videoMetaHints.size >= VIDEO_META_HINTS_MAX) {
+    const oldestKey = videoMetaHints.keys().next().value
+    if (oldestKey !== undefined) {
+      videoMetaHints.delete(oldestKey)
+    }
+  }
+  videoMetaHints.set(bvid, { aid: Math.trunc(numAid), cid: Math.trunc(numCid) })
+}
+
+function getVideoMetaHint(bvid) {
+  if (!bvid || !videoMetaHints.has(bvid)) return null
+  const entry = videoMetaHints.get(bvid)
+  // Refresh LRU recency
+  videoMetaHints.delete(bvid)
+  videoMetaHints.set(bvid, entry)
+  return entry
+}
 
 function normalizeArchiveVideo(item) {
   const aid = Number(item.aid ?? item.id) || 0
   const bvid = item.bvid || (aid ? av2bv(aid) : '')
+  const cid = Number(item.cid) || undefined
   const pubSec = Number(item.pubdate ?? item.ctime ?? item.created) || 0
+
+  if (bvid && aid && cid) {
+    rememberVideoMetaHint(bvid, aid, cid)
+  }
 
   return {
     type: 'video',
     videoId: bvid || '',
     aid,
-    cid: item.cid || undefined,
+    cid,
     title: stripHtmlAndUnescape(item.title || ''),
     author: unescapeHtml(item.owner?.name ?? item.author ?? ''),
     authorId: String(item.owner?.mid ?? item.mid ?? ''),
@@ -1033,43 +1317,235 @@ function normalizeArchiveVideo(item) {
   }
 }
 
-// ---- Video Info & >480p PlayURL ----
+// ---- CDN Host EWMA Scoring & Mirror Ranking ----
 
-function isMcdnUrl(url) {
+const CDN_EWMA_ALPHA = 0.35
+const CDN_ERROR_COOLDOWN_MS = 60 * 1000
+const CDN_RANGE_BUG_COOLDOWN_MS = 180 * 1000
+
+const cdnHostStats = new Map()
+
+function normalizeCdnHost(hostOrUrl) {
+  if (!hostOrUrl || typeof hostOrUrl !== 'string') return ''
+  const trimmed = hostOrUrl.trim()
+  if (!trimmed) return ''
+  if (trimmed.includes('://')) {
+    try {
+      return new URL(trimmed).hostname.toLowerCase()
+    } catch {
+      return ''
+    }
+  }
+  return trimmed.split('/')[0].split(':')[0].toLowerCase()
+}
+
+function isDemotedCdnUrl(url) {
   if (!url || typeof url !== 'string') return false
+  const lower = url.toLowerCase()
+  const host = normalizeCdnHost(lower)
   return (
-    url.includes('mcdn.bilivideo') ||
-    url.includes('mountaintoys') ||
-    url.includes('os=mcdn')
+    lower.includes('mcdn.bilivideo') ||
+    lower.includes('mountaintoys') ||
+    lower.includes('os=mcdn') ||
+    lower.includes('szbdyd.com') ||
+    lower.includes('pcdn') ||
+    /^xy[^.]*\.bilivideo\./i.test(host)
   )
 }
+
+function getInitialCdnPrior(hostname) {
+  if (!hostname) return 60
+  if (
+    hostname.includes('mcdn.bilivideo') ||
+    hostname.includes('mountaintoys') ||
+    hostname.includes('szbdyd.com') ||
+    hostname.includes('pcdn') ||
+    /^xy[^.]*\.bilivideo\./i.test(hostname)
+  ) {
+    return 10
+  }
+  // Akamai overseas mirror: empirically ~20-50ms TTFB, 14-29 MB/s
+  if (hostname.includes('mirrorakam') || hostname.endsWith('.akamaized.net')) {
+    return 85
+  }
+  // Slower overseas mirrors (check cosov / *ov BEFORE standard mainland mirrorcos/mirrorali/mirrorhw)
+  if (hostname.includes('mirrorcosov') || /mirror[a-z\d]*ov\./i.test(hostname)) {
+    return 55
+  }
+  // Fast standard mainland mirrors
+  if (
+    hostname.includes('mirrorali') ||
+    hostname.includes('mirrorhw') ||
+    hostname.includes('mirrorcos') ||
+    hostname.includes('mirror08') ||
+    hostname.includes('mirrorbs') ||
+    hostname.includes('mirrorbd')
+  ) {
+    return 80
+  }
+  return 65
+}
+
+function getDecayedPenalty(penalty, lastAt, cooldownMs, now) {
+  if (!penalty || !lastAt) return 0
+  const elapsed = Math.max(0, now - lastAt)
+  if (elapsed >= cooldownMs) return 0
+  return penalty * (1 - elapsed / cooldownMs)
+}
+
+function computeCdnHostScore(hostname, now = Date.now()) {
+  const prior = getInitialCdnPrior(hostname)
+  const entry = hostname ? cdnHostStats.get(hostname) : null
+  if (!entry) return prior
+
+  let baseScore = prior
+  if (entry.sampleCount > 0) {
+    const hasTtfb = entry.ewmaTtfbMs != null && entry.ewmaTtfbMs > 0
+    const hasBps = entry.ewmaBytesPerSec != null && entry.ewmaBytesPerSec > 0
+    const ttfbScore = hasTtfb ? 50 / (1 + entry.ewmaTtfbMs / 150) : null
+    const mbPerSec = hasBps ? entry.ewmaBytesPerSec / (1024 * 1024) : 0
+    const bwScore = hasBps ? Math.min(50, Math.log2(1 + Math.max(0, mbPerSec)) * 11) : null
+
+    let observed = prior
+    if (ttfbScore != null && bwScore != null) {
+      observed = ttfbScore + bwScore
+    } else if (ttfbScore != null) {
+      observed = ttfbScore * 2
+    } else if (bwScore != null) {
+      observed = bwScore * 2
+    }
+
+    const weight = entry.sampleCount === 1 ? 0.85 : 1
+    baseScore = observed * weight + prior * (1 - weight)
+  }
+
+  const errPenalty = getDecayedPenalty(entry.errorPenalty, entry.lastErrorAt, CDN_ERROR_COOLDOWN_MS, now)
+  const rangePenalty = getDecayedPenalty(entry.rangeBugPenalty, entry.lastRangeBugAt, CDN_RANGE_BUG_COOLDOWN_MS, now)
+
+  return baseScore - errPenalty - rangePenalty
+}
+
+/**
+ * Update session-level EWMA CDN host score table (`cdnHostStats`).
+ * Heavily penalizes `rangeBug` (e.g., Akamai `h3` HTTP `200 OK` on Range request) and errors
+ * (with cooldown decay so transient errors recover after 60s), while rewarding low TTFB & high throughput.
+ * @param {string} hostname
+ * @param {{ ttfbMs?: number, bytesPerSec?: number, failed?: boolean, rangeBug?: boolean }} [sample]
+ */
+export function recordBiliCdnSample(hostname, { ttfbMs, bytesPerSec, failed = false, rangeBug = false } = {}) {
+  const host = normalizeCdnHost(hostname)
+  if (!host) return
+
+  const now = Date.now()
+  let entry = cdnHostStats.get(host)
+  if (!entry) {
+    entry = {
+      ewmaTtfbMs: null,
+      ewmaBytesPerSec: null,
+      sampleCount: 0,
+      errorPenalty: 0,
+      rangeBugPenalty: 0,
+      lastErrorAt: 0,
+      lastRangeBugAt: 0,
+      lastSuccessAt: 0,
+    }
+    cdnHostStats.set(host, entry)
+  }
+
+  // Decay existing penalties up to `now` before applying new update
+  entry.errorPenalty = getDecayedPenalty(entry.errorPenalty, entry.lastErrorAt, CDN_ERROR_COOLDOWN_MS, now)
+  entry.rangeBugPenalty = getDecayedPenalty(entry.rangeBugPenalty, entry.lastRangeBugAt, CDN_RANGE_BUG_COOLDOWN_MS, now)
+
+  if (rangeBug) {
+    entry.rangeBugPenalty = Math.min(300, entry.rangeBugPenalty + 150)
+    entry.lastRangeBugAt = now
+  }
+  if (failed) {
+    entry.errorPenalty = Math.min(120, entry.errorPenalty + 45)
+    entry.lastErrorAt = now
+  }
+
+  if (!failed && !rangeBug) {
+    const hasTtfb = typeof ttfbMs === 'number' && Number.isFinite(ttfbMs) && ttfbMs > 0
+    const hasBps = typeof bytesPerSec === 'number' && Number.isFinite(bytesPerSec) && bytesPerSec > 0
+    if (hasTtfb) {
+      entry.ewmaTtfbMs = entry.ewmaTtfbMs == null
+        ? ttfbMs
+        : entry.ewmaTtfbMs * (1 - CDN_EWMA_ALPHA) + ttfbMs * CDN_EWMA_ALPHA
+    }
+    if (hasBps) {
+      entry.ewmaBytesPerSec = entry.ewmaBytesPerSec == null
+        ? bytesPerSec
+        : entry.ewmaBytesPerSec * (1 - CDN_EWMA_ALPHA) + bytesPerSec * CDN_EWMA_ALPHA
+    }
+    if (hasTtfb || hasBps) {
+      entry.sampleCount += 1
+      entry.lastSuccessAt = now
+      if (entry.errorPenalty > 0) {
+        entry.errorPenalty *= 0.5
+        entry.lastErrorAt = now
+      }
+    }
+  }
+}
+
+/**
+ * Deduplicate and rank candidate Bilibili media stream URLs by live `cdnHostStats` score & initial priors.
+ * Demotes (never drops!) M-CDN & PCDN (`mcdn.bilivideo`, `mountaintoys`, `os=mcdn`, `szbdyd.com`, `xy*.bilivideo`, `pcdn`) to the end.
+ * @param {string[]} urls
+ * @returns {string[]}
+ */
+export function rankBiliCdnUrls(urls) {
+  if (!Array.isArray(urls) || urls.length === 0) return []
+
+  const deduped = []
+  const seen = new Set()
+  for (const raw of urls) {
+    const normalized = fixUrl(raw)
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized)
+      deduped.push(normalized)
+    }
+  }
+
+  if (deduped.length <= 1) return deduped
+
+  const now = Date.now()
+  const decorated = deduped.map((url, index) => ({
+    url,
+    index,
+    demoted: isDemotedCdnUrl(url),
+    score: computeCdnHostScore(normalizeCdnHost(url), now),
+  }))
+
+  decorated.sort((a, b) => {
+    if (a.demoted !== b.demoted) {
+      return a.demoted ? 1 : -1
+    }
+    if (b.score !== a.score) {
+      return b.score - a.score
+    }
+    return a.index - b.index
+  })
+
+  return decorated.map(item => item.url)
+}
+
+// ---- Video Info & >480p PlayURL ----
 
 function orderStreamUrls(stream) {
   const raw = []
   const primary = stream.baseUrl || stream.base_url || stream.url
-  if (primary) raw.push(fixUrl(primary))
+  if (primary) raw.push(primary)
 
   const backups = stream.backupUrl || stream.backup_url
   if (Array.isArray(backups)) {
     for (const u of backups) {
-      if (u) raw.push(fixUrl(u))
+      if (u) raw.push(u)
     }
   }
 
-  const deduped = []
-  const seen = new Set()
-  for (const u of raw) {
-    if (u && !seen.has(u)) {
-      seen.add(u)
-      deduped.push(u)
-    }
-  }
-
-  const stable = deduped.filter(u => !isMcdnUrl(u))
-  if (stable.length > 0) {
-    return stable
-  }
-  return deduped
+  return rankBiliCdnUrls(raw)
 }
 
 function extractDeadlineFromUrl(url) {
@@ -1097,20 +1573,119 @@ export async function getBilibiliVideoInfo(bvid, page = 1) {
     throw new Error(`Invalid Bilibili video ID: ${bvid}`)
   }
 
+  const pageNum = Math.max(1, parseInt(page, 10) || 1)
   const referer = `${BILI_WWW}/video/${resolvedBvid}`
+  const playCookieMode = hasUserSessdata() ? 'user' : 'visitor'
+  const hint = pageNum === 1 ? getVideoMetaHint(resolvedBvid) : null
+
+  const fetchViewWbi = async () => {
+    try {
+      return await biliWbiGet(
+        VIEW_WBI_URL,
+        () => ({ bvid: resolvedBvid }),
+        { cookieMode: 'visitor', referer }
+      )
+    } catch {
+      return await biliApiGet(
+        `${VIEW_URL}?bvid=${encodeURIComponent(resolvedBvid)}`,
+        { cookieMode: 'visitor', referer }
+      )
+    }
+  }
+
+  const fetchPlayData = async (aidVal, cidVal) => {
+    const buildPlayParams = () => {
+      const params = {
+        avid: String(aidVal),
+        bvid: resolvedBvid,
+        cid: String(cidVal),
+        qn: '120',
+        fnver: '0',
+        fnval: '4048',
+        fourk: '1',
+        web_location: '1315873',
+        ...deviceForger.getDmImgParams(),
+      }
+      // CRITICAL: try_look=1 unlocks 720p & 1080p DASH streams anonymously!
+      // Omit when user has provided SESSDATA.
+      if (!hasUserSessdata()) {
+        params.try_look = '1'
+      }
+      return params
+    }
+
+    let playJson = await biliWbiGet(PLAYURL_WBI_URL, buildPlayParams, {
+      cookieMode: playCookieMode,
+      referer,
+    })
+    let playData = playJson.data
+
+    // Check risk-control captcha voucher (`v_voucher`)
+    if (playData && !playData.dash && !playData.durl && playData.v_voucher) {
+      await Promise.all([
+        ensureVisitorCookies(true),
+        fetchWbiKeys(true),
+      ])
+      playJson = await biliWbiGet(PLAYURL_WBI_URL, buildPlayParams, {
+        cookieMode: playCookieMode,
+        referer,
+      })
+      playData = playJson.data
+      if (playData && !playData.dash && !playData.durl && playData.v_voucher) {
+        throw new Error('Bilibili anti-bot challenge triggered (v_voucher)')
+      }
+    }
+
+    return playData
+  }
 
   let viewJson
-  try {
-    viewJson = await biliWbiGet(
-      VIEW_WBI_URL,
-      () => ({ bvid: resolvedBvid }),
-      { cookieMode: 'visitor', referer }
-    )
-  } catch {
-    viewJson = await biliApiGet(
+  let speculativePlayResult = null
+
+  if (hint) {
+    // Warm path with cached { aid, cid } hint: ensure cookies + WBI ready (0ms when warm),
+    // then fire view AND playurl in parallel (1 RTT total!)
+    await Promise.all([
+      ensureVisitorCookies(false),
+      fetchWbiKeys(false),
+    ])
+
+    const [viewRes, playRes] = await Promise.allSettled([
+      fetchViewWbi(),
+      fetchPlayData(hint.aid, hint.cid),
+    ])
+
+    if (viewRes.status === 'rejected') {
+      throw viewRes.reason
+    }
+    viewJson = viewRes.value
+    speculativePlayResult = playRes
+  } else if (!getValidVisitorCookieState() || !hasValidWbiKeys()) {
+    // Cold direct URL without cached cid: fire non-WBI VIEW_URL in parallel with
+    // visitor cookie + WBI key bootstrap (cuts cold Watch from 5 serial hops to 2 hops!)
+    const fastViewPromise = biliRequest(
       `${VIEW_URL}?bvid=${encodeURIComponent(resolvedBvid)}`,
-      { cookieMode: 'visitor', referer }
-    )
+      {
+        cookieMode: 'visitor-fast',
+        referer,
+        responseType: 'json',
+        retryOnRiskControl: false,
+      }
+    ).then(res => (res.ok && res.data?.code === 0 && res.data?.data ? res.data : null))
+
+    const [fastViewRes] = await Promise.allSettled([
+      fastViewPromise,
+      ensureVisitorCookies(false),
+      fetchWbiKeys(false),
+    ])
+
+    if (fastViewRes.status === 'fulfilled' && fastViewRes.value) {
+      viewJson = fastViewRes.value
+    } else {
+      viewJson = await fetchViewWbi()
+    }
+  } else {
+    viewJson = await fetchViewWbi()
   }
 
   const videoData = viewJson.data
@@ -1127,7 +1702,6 @@ export async function getBilibiliVideoInfo(bvid, page = 1) {
     height: p.dimension?.height || 0,
   }))
 
-  const pageNum = Math.max(1, parseInt(page, 10) || 1)
   const activePage =
     pages.find(p => p.page === pageNum) ||
     pages[pageNum - 1] ||
@@ -1145,45 +1719,23 @@ export async function getBilibiliVideoInfo(bvid, page = 1) {
     throw new Error(`Could not determine cid for ${resolvedBvid}`)
   }
 
-  const playCookieMode = hasUserSessdata() ? 'user' : 'visitor'
-  const buildPlayParams = () => {
-    const params = {
-      avid: String(videoData.aid),
-      bvid: resolvedBvid,
-      cid: String(cid),
-      qn: '120',
-      fnver: '0',
-      fnval: '4048',
-      fourk: '1',
-      web_location: '1315873',
-      ...deviceForger.getDmImgParams(),
-    }
-    // CRITICAL: try_look=1 unlocks 720p & 1080p DASH streams anonymously!
-    // Omit when user has provided SESSDATA.
-    if (!hasUserSessdata()) {
-      params.try_look = '1'
-    }
-    return params
-  }
+  // Always cache page-1 { aid, cid } hint for future 1-RTT parallel loads
+  rememberVideoMetaHint(resolvedBvid, videoData.aid, pages[0]?.cid || videoData.cid)
 
-  let playJson = await biliWbiGet(PLAYURL_WBI_URL, buildPlayParams, {
-    cookieMode: playCookieMode,
-    referer,
-  })
-  let playData = playJson.data
-
-  // Check risk-control captcha voucher (`v_voucher`)
-  if (playData && !playData.dash && !playData.durl && playData.v_voucher) {
-    await ensureVisitorCookies(true)
-    await fetchWbiKeys(true)
-    playJson = await biliWbiGet(PLAYURL_WBI_URL, buildPlayParams, {
-      cookieMode: playCookieMode,
-      referer,
-    })
-    playData = playJson.data
-    if (playData && !playData.dash && !playData.durl && playData.v_voucher) {
-      throw new Error('Bilibili anti-bot challenge triggered (v_voucher)')
+  let playData
+  if (
+    speculativePlayResult &&
+    hint &&
+    Number(videoData.aid) === hint.aid &&
+    Number(cid) === hint.cid
+  ) {
+    if (speculativePlayResult.status === 'fulfilled') {
+      playData = speculativePlayResult.value
+    } else {
+      throw speculativePlayResult.reason
     }
+  } else {
+    playData = await fetchPlayData(videoData.aid, cid)
   }
 
   const authorName = unescapeHtml(videoData.owner?.name || '')
@@ -1202,11 +1754,15 @@ export async function getBilibiliVideoInfo(bvid, page = 1) {
         (section.episodes || []).map(ep => {
           const epAid = Number(ep.aid) || 0
           const epBvid = ep.bvid || (epAid ? av2bv(epAid) : '')
+          const epCid = Number(ep.cid) || undefined
+          if (epBvid && epAid && epCid) {
+            rememberVideoMetaHint(epBvid, epAid, epCid)
+          }
           return {
             type: 'video',
             videoId: epBvid || '',
             aid: epAid,
-            cid: ep.cid || undefined,
+            cid: epCid,
             title: unescapeHtml(ep.title || ep.arc?.title || ''),
             author: authorName,
             authorId: String(videoData.ugc_season.mid || authorId),
@@ -1324,7 +1880,7 @@ function isMediaTypeSupported(mimeType, codecs, skipCodecCheck) {
 
 /**
  * Generate a Shaka Player 5 compliant DASH MPD XML + data URI from Bilibili `dash` JSON.
- * - Filters M-CDN hosts (`mcdn.bilivideo`, `mountaintoys`, `os=mcdn`) and includes backup `<BaseURL>`s.
+ * - Demotes M-CDN & PCDN hosts to last-resort fallback and ranks healthy mirrors via `rankBiliCdnUrls()`.
  * - Uses unique `<Representation id="v_${id}_${codecid}">` / `a_${id}`.
  * - Separates `<AdaptationSet>` per codec family (`avc1`, `av01`, `hev1`, audio codecs).
  * - Filters unsupported codecs via `MediaSource.isTypeSupported()` in browser environments.
@@ -1692,7 +2248,7 @@ export async function getBilibiliPlayerV2(aid, cid) {
       startSeconds,
       endSeconds: Number(vp.to) || 0,
       timestamp: formatChapterTimestamp(startSeconds),
-      thumbnail: fixUrl(vp.imgUrl || vp.logoUrl),
+      thumbnail: resizeBiliImage(vp.imgUrl || vp.logoUrl, { width: 320, height: 180 }),
     }
   })
 
@@ -1881,7 +2437,7 @@ export async function getBilibiliPopular(page = 1, pageSize = 20) {
   const ps = Math.max(1, parseInt(pageSize, 10) || 20)
   const json = await biliApiGet(
     `${POPULAR_URL}?pn=${pn}&ps=${ps}`,
-    { cookieMode: 'visitor' }
+    { cookieMode: 'visitor-fast' }
   )
   const list = Array.isArray(json.data?.list) ? json.data.list : []
   return {
@@ -1897,7 +2453,7 @@ export async function getBilibiliPopular(page = 1, pageSize = 20) {
 export async function getBilibiliRanking(rid = 0) {
   const json = await biliApiGet(
     `${RANKING_URL}?rid=${encodeURIComponent(String(rid))}&type=all`,
-    { cookieMode: 'visitor' }
+    { cookieMode: 'visitor-fast' }
   )
   const list = Array.isArray(json.data?.list) ? json.data.list : []
   return list.map(normalizeArchiveVideo)
@@ -2182,10 +2738,15 @@ export async function getBilibiliChannelVideos(mid, { order = 'pubdate', cursorA
       const videos = items.map(item => {
         const aid = Number(item.param) || 0
         const bvid = item.bvid || (aid ? av2bv(aid) : '')
+        const cid = Number(item.cid ?? item.first_cid) || undefined
+        if (bvid && aid && cid) {
+          rememberVideoMetaHint(bvid, aid, cid)
+        }
         return {
           type: 'video',
           videoId: bvid || '',
           aid,
+          cid,
           title: unescapeHtml(item.title || ''),
           author: unescapeHtml(item.author || ''),
           authorId: midStr,
@@ -2385,22 +2946,20 @@ export async function getBilibiliSeasonPlaylist(mid, seasonId, page = 1) {
   const pn = Math.max(1, parseInt(page, 10) || 1)
 
   const url = `${SEASON_ARCHIVES_URL}?mid=${encodeURIComponent(midStr)}&season_id=${encodeURIComponent(sidStr)}&sort_reverse=false&page_num=${pn}&page_size=30`
-  const json = await biliApiGet(url, {
+  const archivesPromise = biliApiGet(url, {
     cookieMode: 'visitor',
     referer: `${BILI_SPACE}/${midStr}`,
   })
+  const infoPromise = pn === 1
+    ? getBilibiliChannelInfo(midStr).catch(() => null)
+    : Promise.resolve(null)
+
+  const [json, info] = await Promise.all([archivesPromise, infoPromise])
 
   const data = json.data || {}
   const meta = data.meta || {}
   const archives = Array.isArray(data.archives) ? data.archives : []
-
-  let authorName = ''
-  if (pn === 1) {
-    try {
-      const info = await getBilibiliChannelInfo(midStr)
-      authorName = info.name || ''
-    } catch {}
-  }
+  const authorName = info?.name || ''
 
   const videos = archives.map(item => ({
     ...normalizeArchiveVideo(item),
@@ -2435,34 +2994,28 @@ export async function getBilibiliSeriesPlaylist(mid, seriesId, page = 1) {
   const pn = Math.max(1, parseInt(page, 10) || 1)
 
   const url = `${SERIES_ARCHIVES_URL}?mid=${encodeURIComponent(midStr)}&series_id=${encodeURIComponent(sidStr)}&only_normal=true&sort=desc&pn=${pn}&ps=30`
-  const json = await biliApiGet(url, {
+  const archivesPromise = biliApiGet(url, {
     cookieMode: 'visitor',
     referer: `${BILI_SPACE}/${midStr}`,
   })
+  const metaPromise = pn === 1
+    ? biliApiGet(`${SERIES_META_URL}?series_id=${encodeURIComponent(sidStr)}`, {
+        cookieMode: 'visitor',
+        referer: `${BILI_SPACE}/${midStr}`,
+      }).catch(() => null)
+    : Promise.resolve(null)
+  const infoPromise = pn === 1
+    ? getBilibiliChannelInfo(midStr).catch(() => null)
+    : Promise.resolve(null)
+
+  const [json, metaJson, info] = await Promise.all([archivesPromise, metaPromise, infoPromise])
 
   const data = json.data || {}
   const archives = Array.isArray(data.archives) ? data.archives : []
 
-  let title = ''
-  let description = ''
-  let authorName = ''
-
-  if (pn === 1) {
-    const [metaRes, infoRes] = await Promise.allSettled([
-      biliApiGet(`${SERIES_META_URL}?series_id=${encodeURIComponent(sidStr)}`, {
-        cookieMode: 'visitor',
-        referer: `${BILI_SPACE}/${midStr}`,
-      }),
-      getBilibiliChannelInfo(midStr),
-    ])
-    if (metaRes.status === 'fulfilled' && metaRes.value?.data?.meta) {
-      title = unescapeHtml(metaRes.value.data.meta.name || '')
-      description = metaRes.value.data.meta.description || ''
-    }
-    if (infoRes.status === 'fulfilled' && infoRes.value?.name) {
-      authorName = infoRes.value.name
-    }
-  }
+  const title = metaJson?.data?.meta ? unescapeHtml(metaJson.data.meta.name || '') : ''
+  const description = metaJson?.data?.meta?.description || ''
+  const authorName = info?.name || ''
 
   const videos = archives.map(item => ({
     ...normalizeArchiveVideo(item),
