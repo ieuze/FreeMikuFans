@@ -14,6 +14,8 @@
         <img
           :src="thumbnail"
           alt=""
+          decoding="async"
+          loading="lazy"
           :class="{ blur: blurThumbnails }"
         >
       </router-link>
@@ -21,6 +23,8 @@
         v-else
         :src="thumbnail"
         alt=""
+        decoding="async"
+        loading="lazy"
         :class="{ blur: blurThumbnails }"
       >
     </div>
@@ -111,6 +115,8 @@
           v-if="normalizedChannelThumbnail"
           class="channelThumbnail"
           :src="normalizedChannelThumbnail"
+          decoding="async"
+          loading="lazy"
           alt=""
         >
         <h3
@@ -268,7 +274,7 @@ import FtShareButton from '../FtShareButton/FtShareButton.vue'
 
 import store from '../../store/index'
 
-import { fixUrl } from '../../helpers/api/bilibili'
+import { fixUrl, resizeBiliImage } from '../../helpers/api/bilibili'
 import {
   ctrlFHandler,
   debounce,
@@ -440,7 +446,7 @@ const parsedViewCount = computed(() => formatNumber(props.viewCount))
 const parsedVideoCount = computed(() => formatNumber(props.videoCount))
 
 const normalizedChannelThumbnail = computed(() => {
-  return props.channelThumbnail ? fixUrl(props.channelThumbnail) : ''
+  return props.channelThumbnail ? resizeBiliImage(props.channelThumbnail, { width: 96, height: 96 }) : ''
 })
 
 /** @type {import('vue').ComputedRef<string>} */
@@ -450,12 +456,12 @@ const thumbnail = computed(() => {
   }
 
   if (typeof props.playlistThumbnail === 'string' && props.playlistThumbnail.length > 0) {
-    return fixUrl(props.playlistThumbnail)
+    return resizeBiliImage(props.playlistThumbnail, { width: 672, height: 378 })
   }
 
   const firstVideoThumbnail = props.videos[0]?.videoThumbnails?.[0]?.url
   if (typeof firstVideoThumbnail === 'string' && firstVideoThumbnail.length > 0) {
-    return fixUrl(firstVideoThumbnail)
+    return resizeBiliImage(firstVideoThumbnail, { width: 672, height: 378 })
   }
 
   return thumbnailPlaceholder

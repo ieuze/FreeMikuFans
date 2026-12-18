@@ -147,6 +147,9 @@ const blockKeywordMatchers = computed(() => {
  */
 const normalizedItems = computed(() => {
   const result = []
+  let isSorted = true
+  let prevTimeSec = -Infinity
+
   for (let i = 0; i < props.items.length; i++) {
     const item = props.items[i]
     if (!item) { continue }
@@ -166,6 +169,11 @@ const normalizedItems = computed(() => {
       ? item.timeSec
       : (Number(item.progress ?? 0) / 1000)
 
+    if (timeSec < prevTimeSec) {
+      isSorted = false
+    }
+    prevTimeSec = timeSec
+
     const colorHex = item.colorHex ||
       `#${(Number(item.color ?? 0xffffff) & 0xffffff).toString(16).padStart(6, '0')}`
 
@@ -180,7 +188,9 @@ const normalizedItems = computed(() => {
     })
   }
 
-  result.sort((a, b) => a.timeSec - b.timeSec)
+  if (!isSorted) {
+    result.sort((a, b) => a.timeSec - b.timeSec)
+  }
   return result
 })
 

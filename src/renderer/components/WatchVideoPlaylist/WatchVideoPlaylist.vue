@@ -97,6 +97,8 @@
                   v-if="previewVideoThumbnail"
                   :src="previewVideoThumbnail"
                   alt=""
+                  decoding="async"
+                  loading="lazy"
                   class="previewThumbnail"
                 >
                 <div class="previewText">
@@ -204,7 +206,7 @@ import store from '../../store/index'
 import thumbnailPlaceholder from '../../assets/img/thumbnail_placeholder.svg'
 
 import { copyToClipboard, showToast } from '../../helpers/utils'
-import { getBilibiliSeasonPlaylist, getBilibiliSeriesPlaylist } from '../../helpers/api/bilibili'
+import { getBilibiliSeasonPlaylist, getBilibiliSeriesPlaylist, resizeBiliImage } from '../../helpers/api/bilibili'
 import { getSortedPlaylistItems, SORT_BY_VALUES } from '../../helpers/playlists'
 
 const MAX_REMOTE_PLAYLIST_PAGES = 20
@@ -370,7 +372,8 @@ const previewVideoThumbnail = computed(() => {
 
   if (index >= 0 && index < playlistItems.value.length) {
     const video = playlistItems.value[index]
-    return video?.videoThumbnails?.[0]?.url || thumbnailPlaceholder
+    const rawUrl = video?.videoThumbnails?.[0]?.url
+    return rawUrl ? resizeBiliImage(rawUrl, { width: 336, height: 190 }) : thumbnailPlaceholder
   }
 
   return null

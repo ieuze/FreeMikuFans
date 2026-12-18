@@ -15,7 +15,7 @@
       crossorigin="anonymous"
       playsinline
       :autoplay="autoplayVideos ? true : null"
-      :poster="thumbnail"
+      :poster="posterThumbnail"
       @play="handlePlay"
       @pause="handlePause"
       @ended="handleEnded"
@@ -143,6 +143,11 @@ import { StatsButton } from './player-components/StatsButton.js'
 import { TheatreModeButton } from './player-components/TheatreModeButton.js'
 
 import { KeyboardShortcuts } from '../../../constants.js'
+import {
+  rankBiliCdnUrls,
+  recordBiliCdnSample,
+  resizeBiliImage
+} from '../../helpers/api/bilibili.js'
 import {
   deduplicateAudioTracks,
   findMostSimilarAudioBandwidth,
@@ -293,6 +298,156 @@ const USE_OVERFLOW_MENU_WIDTH_THRESHOLD = 634
 
 const TrackLabelFormat = shaka.ui.Overlay.TrackLabelFormat
 const { Severity: ErrorSeverity, Category: ErrorCategory, Code: ErrorCode } = shaka.util.Error
+const RequestType = shaka.net.NetworkingEngine.RequestType
+
+const BILI_RANGE_PLUGIN_KEY = Symbol.for('freemikufans.shaka.biliRangePluginRegistered')
+const BILI_RANGE_ATTEMPTS_KEY = Symbol.for('freemikufans.shaka.biliRangeBugAttempts')
+
+/** @type {WeakMap<object, number>} */
+const rangeBugReportedAttempts = (
+  shaka.net.NetworkingEngine[BILI_RANGE_ATTEMPTS_KEY] ??= new WeakMap()
+)
+
+/**
+ * @param {string | null | undefined} url
+ * @returns {string}
+ */
+function extractHostname(url) {
+  if (!url || typeof url !== 'string') { return '' }
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * @param {Record<string, string> | null | undefined} headers
+ * @param {string} name
+ * @returns {string | undefined}
+ */
+function getHeaderCaseInsensitive(headers, name) {
+  if (!headers || typeof headers !== 'object') { return undefined }
+  if (Object.hasOwn(headers, name)) { return headers[name] }
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === lower) {
+      return value
+    }
+  }
+  return undefined
+}
+
+/**
+ * @param {Record<string, string> | null | undefined} headers
+ * @returns {number}
+ */
+function parseExpectedRangeBytes(headers) {
+  const range = getHeaderCaseInsensitive(headers, 'range')
+  if (typeof range !== 'string') { return 0 }
+  const match = /^bytes=(\d+)-(\d+)$/i.exec(range.trim())
+  if (!match) { return 0 }
+  const start = Number.parseInt(match[1], 10)
+  const end = Number.parseInt(match[2], 10)
+  return (Number.isFinite(start) && Number.isFinite(end) && end >= start)
+    ? (end - start + 1)
+    : 0
+}
+
+/**
+ * Wraps Shaka's HttpFetchPlugin to abort full-file HTTP 200 OK responses to
+ * byte-Range segment requests at header arrival (avoiding multi-hundred-MB
+ * stalls on Akamai h3) and surface a RECOVERABLE error inside NetworkingEngine's
+ * retry loop so Shaka immediately fails over to the backup CDN mirror.
+ *
+ * @param {string} uri
+ * @param {shaka.extern.Request} request
+ * @param {shaka.net.NetworkingEngine.RequestType} requestType
+ * @param {shaka.extern.ProgressUpdated} progressUpdated
+ * @param {shaka.extern.HeadersReceived} headersReceived
+ * @param {shaka.extern.SchemePluginConfig} config
+ * @returns {shaka.util.AbortableOperation<shaka.extern.Response>}
+ */
+function biliRangeAwareHttpPlugin(uri, request, requestType, progressUpdated, headersReceived, config) {
+  const expectedRangeBytes = requestType === RequestType.SEGMENT
+    ? parseExpectedRangeBytes(request.headers)
+    : 0
+
+  if (expectedRangeBytes <= 0) {
+    return shaka.net.HttpFetchPlugin.parse(uri, request, requestType, progressUpdated, headersReceived, config)
+  }
+
+  let rangeBugDetected = false
+  let innerOp = null
+
+  const wrappedHeadersReceived = (headers) => {
+    const contentRange = getHeaderCaseInsensitive(headers, 'content-range')
+    if (!contentRange) {
+      const rawLength = getHeaderCaseInsensitive(headers, 'content-length')
+      const contentLength = rawLength != null ? Number.parseInt(String(rawLength), 10) : NaN
+      const contentType = String(getHeaderCaseInsensitive(headers, 'content-type') || '').toLowerCase()
+      const isTextError = contentType.startsWith('text/') || contentType.includes('xml') || contentType.includes('json')
+
+      if (!isTextError && Number.isFinite(contentLength) && contentLength > Math.max(expectedRangeBytes * 2, 65536)) {
+        rangeBugDetected = true
+        const host = extractHostname(uri)
+        if (host) {
+          recordBiliCdnSample(host, { failed: true, rangeBug: true })
+        }
+        rangeBugReportedAttempts.set(request, request.attempt)
+        innerOp?.abort()
+        return
+      }
+    }
+
+    if (headersReceived) {
+      headersReceived(headers)
+    }
+  }
+
+  innerOp = shaka.net.HttpFetchPlugin.parse(
+    uri,
+    request,
+    requestType,
+    progressUpdated,
+    wrappedHeadersReceived,
+    config
+  )
+
+  return innerOp.chain((response) => {
+    if (rangeBugDetected) {
+      throw new shaka.util.Error(
+        ErrorSeverity.RECOVERABLE,
+        ErrorCategory.NETWORK,
+        ErrorCode.BAD_HTTP_STATUS,
+        uri,
+        200
+      )
+    }
+    return response
+  }, (err) => {
+    if (rangeBugDetected) {
+      throw new shaka.util.Error(
+        ErrorSeverity.RECOVERABLE,
+        ErrorCategory.NETWORK,
+        ErrorCode.BAD_HTTP_STATUS,
+        uri,
+        200
+      )
+    }
+    throw err
+  })
+}
+
+function ensureBiliRangePluginRegistered() {
+  if (shaka.net.NetworkingEngine[BILI_RANGE_PLUGIN_KEY]) { return }
+  if (!shaka.net.HttpFetchPlugin?.isSupported?.()) { return }
+
+  const priority = shaka.net.NetworkingEngine.PluginPriority.APPLICATION
+  shaka.net.NetworkingEngine.registerScheme('https', biliRangeAwareHttpPlugin, priority, true)
+  shaka.net.NetworkingEngine.registerScheme('http', biliRangeAwareHttpPlugin, priority, true)
+  shaka.net.NetworkingEngine[BILI_RANGE_PLUGIN_KEY] = true
+}
 
 const { locale, t } = useI18n()
 
@@ -361,6 +516,10 @@ const playerDimensions = computed(() => ({
   width: playerWidth.value,
   height: playerHeight.value
 }))
+
+const posterThumbnail = computed(() => {
+  return props.thumbnail ? resizeBiliImage(props.thumbnail, { width: 1280, height: 720 }) : ''
+})
 
 // #region settings
 
@@ -739,16 +898,29 @@ function skipSponsorBlockSegments(currentTime) {
 /**
  * @param {'dash'|'audio'|'legacy'} format
  * @param {boolean} useAutoQuality
+ * @param {number|'auto'} targetQuality
  * @returns {shaka.extern.PlayerConfiguration}
  */
-function getPlayerConfig(format, useAutoQuality = false) {
+function getPlayerConfig(format, useAutoQuality = false, targetQuality = defaultQuality.value) {
+  const targetHeight = !useAutoQuality && targetQuality !== 'auto'
+    ? Number.parseInt(String(targetQuality), 10)
+    : NaN
+  const hasTargetHeight = format === 'dash' && Number.isFinite(targetHeight) && targetHeight > 0
+
   return {
     streaming: {
-      bufferingGoal: 120,
-      rebufferingGoal: 0.02,
-      bufferBehind: 300,
+      bufferingGoal: 40,
+      rebufferingGoal: 0.5,
+      bufferBehind: 60,
+      segmentPrefetchLimit: 3,
       retryParameters: {
-        timeout: 30 * 1000,
+        maxAttempts: 4,
+        baseDelay: 250,
+        fuzzFactor: 0.3,
+        backoffFactor: 1.5,
+        connectionTimeout: 4000,
+        stallTimeout: 3000,
+        timeout: 15000,
       }
     },
     manifest: {
@@ -760,11 +932,122 @@ function getPlayerConfig(format, useAutoQuality = false) {
     },
     abr: {
       enabled: useAutoQuality,
-      defaultBandwidthEstimate: 10_000_000,
-      restrictToElementSize: true
+      defaultBandwidthEstimate: 25_000_000,
+      restrictToElementSize: useAutoQuality,
+      restrictions: {
+        maxHeight: hasTargetHeight ? targetHeight : Infinity
+      }
     },
     preferredDecodingAttributes: format === 'dash' ? ['smooth', 'powerEfficient'] : [],
   }
+}
+
+/**
+ * Clear the initial maxHeight ABR restriction so manual high-res selection (e.g. 4K)
+ * or switching to Auto ABR is never capped to defaultQuality.
+ *
+ * @param {boolean} restoreElementSize
+ */
+function clearAbrHeightRestriction(restoreElementSize = false) {
+  if (!player) { return }
+  const abrConfig = player.getConfiguration().abr
+  const needsRestrictionClear = abrConfig.restrictions.maxHeight !== Infinity
+  const needsElementSizeRestore = restoreElementSize && !abrConfig.restrictToElementSize
+
+  if (!needsRestrictionClear && !needsElementSizeRestore) { return }
+
+  player.configure({
+    abr: {
+      ...(restoreElementSize ? { restrictToElementSize: true } : {}),
+      restrictions: {
+        maxHeight: Infinity
+      }
+    }
+  })
+}
+
+/**
+ * Register persistent Bilibili CDN mirror ranking, Range 200-OK bug guard,
+ * and latency/throughput/failure telemetry on a Shaka Player instance.
+ *
+ * @param {shaka.Player} playerInstance
+ */
+function setupBiliNetworkingFilters(playerInstance) {
+  ensureBiliRangePluginRegistered()
+
+  const networkingEngine = playerInstance.getNetworkingEngine()
+  if (!networkingEngine) { return }
+
+  const rangeSegmentRequests = new WeakSet()
+
+  networkingEngine.registerRequestFilter((type, request) => {
+    if (type !== RequestType.SEGMENT) { return }
+
+    // Only reorder on attempt 0 so retries iterate through backup mirrors instead of
+    // re-selecting a freshly penalized host at index `attempt % uris.length`.
+    if (!request.attempt && Array.isArray(request.uris) && request.uris.length > 1) {
+      const ranked = rankBiliCdnUrls(request.uris)
+      if (Array.isArray(ranked) && ranked.length > 0) {
+        request.uris = ranked
+      }
+    }
+
+    if (getHeaderCaseInsensitive(request.headers, 'range')) {
+      rangeSegmentRequests.add(request)
+    }
+  })
+
+  networkingEngine.registerResponseFilter((type, response) => {
+    if (type !== RequestType.SEGMENT) { return }
+
+    const host = extractHostname(response.uri || response.originalUri)
+    const origRequest = response.originalRequest
+    const sentRange = Boolean(
+      (origRequest && rangeSegmentRequests.has(origRequest)) ||
+      getHeaderCaseInsensitive(origRequest?.headers, 'range')
+    )
+
+    if (sentRange && response.status === 200 && !getHeaderCaseInsensitive(response.headers, 'content-range')) {
+      if (host) {
+        recordBiliCdnSample(host, { failed: true, rangeBug: true })
+      }
+      throw new shaka.util.Error(
+        ErrorSeverity.RECOVERABLE,
+        ErrorCategory.NETWORK,
+        ErrorCode.BAD_HTTP_STATUS,
+        response.uri,
+        200
+      )
+    }
+
+    if ((response.status === 206 || response.status === 200) && response.data?.byteLength > 0 && response.timeMs > 0) {
+      if (host) {
+        const ttfbMs = origRequest?.timeToFirstByte > 0 ? origRequest.timeToFirstByte : response.timeMs
+        recordBiliCdnSample(host, {
+          ttfbMs,
+          bytesPerSec: (response.data.byteLength / response.timeMs) * 1000
+        })
+      }
+    }
+  })
+
+  playerInstance.addEventListener('downloadfailed', (event) => {
+    if (event.requestType !== RequestType.SEGMENT) { return }
+    if (event.error?.code === ErrorCode.OPERATION_ABORTED && !event.aborted) { return }
+
+    const req = event.request
+    if (req && rangeBugReportedAttempts.get(req) === req.attempt) { return }
+
+    const uris = req?.uris
+    const attempt = req?.attempt ?? 0
+    const failedUri = (Array.isArray(uris) && uris.length > 0 ? uris[attempt % uris.length] : '') ||
+      (typeof event.error?.data?.[0] === 'string' ? event.error.data[0] : '')
+
+    const host = extractHostname(failedUri)
+    if (host) {
+      recordBiliCdnSample(host, { failed: true })
+    }
+  })
 }
 
 // #endregion player config
@@ -1308,7 +1591,7 @@ function setDashQuality(quality, audioBandwidth, label) {
     chosenVariant = matches[0]
   }
 
-  if (chosenVariant) {
+  if (chosenVariant && !chosenVariant.active) {
     player.selectVariantTrack(chosenVariant)
   }
 }
@@ -2643,6 +2926,20 @@ onMounted(async () => {
 
   player.addEventListener('error', event => handleError(event.detail, 'shaka error handler'))
 
+  player.addEventListener('abrstatuschanged', () => {
+    if (player?.getConfiguration().abr.enabled) {
+      clearAbrHeightRestriction(true)
+    }
+  })
+
+  player.addEventListener('variantchanged', () => {
+    if (hasLoaded.value) {
+      clearAbrHeightRestriction(false)
+    }
+  })
+
+  setupBiliNetworkingFilters(player)
+
   player.configure(getPlayerConfig(props.format, defaultQuality.value === 'auto'))
 
   await setLocale(locale.value)
@@ -2741,9 +3038,12 @@ async function performFirstLoad() {
           if (variants.length > 0) {
             const highestBandwidth = Math.max(...variants.map(variant => variant.audioBandwidth || 0))
             const best = variants.find(variant => (variant.audioBandwidth || 0) === highestBandwidth) ?? variants[0]
-            player.selectVariantTrack(best)
+            if (!best.active) {
+              player.selectVariantTrack(best)
+            }
           }
         }
+        clearAbrHeightRestriction(false)
       }
     } catch (error) {
       handleError(error, 'loading dash/audio manifest and setting default quality in mounted')
@@ -2855,7 +3155,7 @@ watch(
 
       ignoreErrors = false
 
-      player.configure(getPlayerConfig(newFormat, useAutoQuality))
+      player.configure(getPlayerConfig(newFormat, useAutoQuality, dimension ?? defaultQuality.value))
 
       try {
         await player.load(props.manifestSrc, playbackPosition, props.manifestMimeType)
@@ -2899,11 +3199,12 @@ watch(
                 }, null)
               }
 
-              if (chosenVariant) {
+              if (chosenVariant && !chosenVariant.active) {
                 player.selectVariantTrack(chosenVariant)
               }
             }
           }
+          clearAbrHeightRestriction(false)
         }
       } catch (error) {
         handleError(error, 'loading dash/audio manifest for format switch', `${oldFormat} -> ${newFormat}`)

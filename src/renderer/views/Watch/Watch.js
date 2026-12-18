@@ -49,6 +49,7 @@ export default defineComponent({
     'watch-video-recommendations': WatchVideoRecommendations,
   },
   beforeRouteLeave: async function (to, from, next) {
+    this.clearDeferredSecondaryTimer()
     this.handleRouteChange()
     window.removeEventListener('beforeunload', this.handleWatchProgressAutoSave)
     document.removeEventListener('keydown', this.resetAutoplayInterruptionTimeout)
@@ -108,7 +109,7 @@ export default defineComponent({
       manifestMimeType: MANIFEST_TYPE_DASH,
       legacyFormats: [],
       captions: [],
-      danmakuItems: [],
+      danmakuItems: Object.freeze([]),
       danmakuTotalSegments: 1,
       danmakuLoadedSegments: new Set(),
       danmakuLoadingSegments: new Set(),
@@ -147,6 +148,8 @@ export default defineComponent({
       pendingReload: false,
       loadGeneration: 0,
       attemptedFormats: new Set(),
+      deferredSecondaryTimer: null,
+      deferredSecondaryCallback: null,
     }
   },
   computed: {
@@ -288,18 +291,33 @@ export default defineComponent({
   mounted: function () {
     this.onMountedDependOnLocalStateLoading()
   },
+  beforeUnmount: function () {
+    this.clearDeferredSecondaryTimer()
+  },
   methods: {
-    syncRouteVideoAndPage() {
+    parseRouteVideoAndPage() {
       const rawId = String(this.$route.params.id || '').trim()
       const avMatch = /^av(\d+)$/i.exec(rawId)
-      if (avMatch) {
-        this.videoId = av2bv(Number(avMatch[1]))
-      } else {
-        this.videoId = rawId
-      }
+      const videoId = avMatch ? av2bv(Number(avMatch[1])) : rawId
 
       const parsedPage = parseInt(this.$route.query.p, 10)
-      this.currentPage = (!Number.isNaN(parsedPage) && parsedPage >= 1) ? parsedPage : 1
+      const currentPage = (!Number.isNaN(parsedPage) && parsedPage >= 1) ? parsedPage : 1
+
+      return { videoId, currentPage }
+    },
+
+    syncRouteVideoAndPage() {
+      const { videoId, currentPage } = this.parseRouteVideoAndPage()
+      this.videoId = videoId
+      this.currentPage = currentPage
+    },
+
+    clearDeferredSecondaryTimer() {
+      if (this.deferredSecondaryTimer !== null) {
+        clearTimeout(this.deferredSecondaryTimer)
+        this.deferredSecondaryTimer = null
+      }
+      this.deferredSecondaryCallback = null
     },
 
     async reloadView() {
@@ -312,7 +330,22 @@ export default defineComponent({
         this.isReloadingView = true
         this.pendingReload = false
 
+        this.clearDeferredSecondaryTimer()
         await this.handleRouteChange()
+
+        // Start fetching the next video immediately so network I/O overlaps with
+        // Shaka player teardown instead of waiting serially behind destroyPlayer().
+        const nextRoute = this.parseRouteVideoAndPage()
+        let prefetchedInfo = null
+        if (nextRoute.videoId) {
+          const promise = getBilibiliVideoInfo(nextRoute.videoId, nextRoute.currentPage)
+          promise.catch(() => {})
+          prefetchedInfo = {
+            videoId: nextRoute.videoId,
+            page: nextRoute.currentPage,
+            promise,
+          }
+        }
 
         if (this.$refs.player) {
           await this.destroyPlayer()
@@ -329,7 +362,7 @@ export default defineComponent({
         this.checkIfPlaylist()
         this.setViewingModeOnRouteChange()
 
-        await this.getVideoInformationBilibili()
+        await this.getVideoInformationBilibili(prefetchedInfo)
       } finally {
         this.isReloadingView = false
         if (this.pendingReload) {
@@ -340,6 +373,7 @@ export default defineComponent({
     },
 
     resetVideoState: function () {
+      this.clearDeferredSecondaryTimer()
       this.isLoading = true
       this.isFamilyFriendly = true
       this.thumbnail = ''
@@ -369,7 +403,7 @@ export default defineComponent({
       this.manifestMimeType = MANIFEST_TYPE_DASH
       this.legacyFormats = []
       this.captions = []
-      this.danmakuItems = []
+      this.danmakuItems = Object.freeze([])
       this.danmakuTotalSegments = 1
       this.danmakuLoadedSegments = new Set()
       this.danmakuLoadingSegments = new Set()
@@ -441,7 +475,10 @@ export default defineComponent({
       }
     },
 
-    getVideoInformationBilibili: async function () {
+    /**
+     * @param {{ videoId: string, page: number, promise: Promise<object> } | null} prefetchedInfo
+     */
+    getVideoInformationBilibili: async function (prefetchedInfo = null) {
       const generation = ++this.loadGeneration
 
       if (this.firstLoad) {
@@ -449,7 +486,12 @@ export default defineComponent({
       }
 
       try {
-        const videoInfo = await getBilibiliVideoInfo(this.videoId, this.currentPage)
+        const usePrefetched = prefetchedInfo &&
+          prefetchedInfo.videoId === this.videoId &&
+          prefetchedInfo.page === this.currentPage
+        const videoInfo = usePrefetched
+          ? await prefetchedInfo.promise
+          : await getBilibiliVideoInfo(this.videoId, this.currentPage)
         if (generation !== this.loadGeneration) { return }
 
         this.videoId = videoInfo.videoId || this.videoId
@@ -657,34 +699,9 @@ export default defineComponent({
      * @param {number | null} cid
      */
     fetchSecondaryBilibiliData: function (generation, bvid, aid, cid) {
-      // 1. Related videos
-      getBilibiliRelated(bvid)
-        .then((related) => {
-          if (generation !== this.loadGeneration) { return }
-          const seen = new Set()
-          const deduped = []
-          for (const item of related || []) {
-            if (!item?.videoId || seen.has(item.videoId)) { continue }
-            seen.add(item.videoId)
-            deduped.push(item)
-          }
-          this.recommendedVideos = deduped.sort(this.sortWatchedVideosLast)
-        })
-        .catch((err) => {
-          console.warn('Failed to fetch Bilibili related videos:', err)
-        })
+      this.clearDeferredSecondaryTimer()
 
-      // 2. Tags
-      getBilibiliTags(bvid)
-        .then((tags) => {
-          if (generation !== this.loadGeneration) { return }
-          this.videoTags = Array.isArray(tags) ? tags : []
-        })
-        .catch((err) => {
-          console.warn('Failed to fetch Bilibili tags:', err)
-        })
-
-      // 3. Chapters (view_points) + VTT captions
+      // Immediate: Chapters (view_points) + VTT captions
       if (aid && cid) {
         getBilibiliPlayerV2(aid, cid)
           .then((playerV2) => {
@@ -720,22 +737,59 @@ export default defineComponent({
           })
       }
 
-      // 4. Storyboard VTT
-      getBilibiliStoryboardVtt(bvid)
-        .then((storyboardVtt) => {
-          if (generation !== this.loadGeneration) { return }
-          if (storyboardVtt) {
-            this.videoStoryboardSrc = storyboardVtt
-          }
-        })
-        .catch((err) => {
-          console.warn('Failed to fetch Bilibili storyboard:', err)
-        })
-
-      // 5. Initial Danmaku segment 1
+      // Immediate: Initial Danmaku segment 1
       if (aid && cid) {
         this.loadDanmakuSegment(generation, aid, cid, 1)
       }
+
+      // Deferred until player loaded (or 350ms max) so secondary feeds & storyboard
+      // never compete with initial sidx + Segment 0 bandwidth.
+      const runDeferredSecondary = () => {
+        this.clearDeferredSecondaryTimer()
+        if (generation !== this.loadGeneration) { return }
+
+        // 1. Related videos
+        getBilibiliRelated(bvid)
+          .then((related) => {
+            if (generation !== this.loadGeneration) { return }
+            const seen = new Set()
+            const deduped = []
+            for (const item of related || []) {
+              if (!item?.videoId || seen.has(item.videoId)) { continue }
+              seen.add(item.videoId)
+              deduped.push(item)
+            }
+            this.recommendedVideos = deduped.sort(this.sortWatchedVideosLast)
+          })
+          .catch((err) => {
+            console.warn('Failed to fetch Bilibili related videos:', err)
+          })
+
+        // 2. Tags
+        getBilibiliTags(bvid)
+          .then((tags) => {
+            if (generation !== this.loadGeneration) { return }
+            this.videoTags = Array.isArray(tags) ? tags : []
+          })
+          .catch((err) => {
+            console.warn('Failed to fetch Bilibili tags:', err)
+          })
+
+        // 3. Storyboard VTT
+        getBilibiliStoryboardVtt(bvid)
+          .then((storyboardVtt) => {
+            if (generation !== this.loadGeneration) { return }
+            if (storyboardVtt) {
+              this.videoStoryboardSrc = storyboardVtt
+            }
+          })
+          .catch((err) => {
+            console.warn('Failed to fetch Bilibili storyboard:', err)
+          })
+      }
+
+      this.deferredSecondaryCallback = runDeferredSecondary
+      this.deferredSecondaryTimer = setTimeout(runDeferredSecondary, 350)
     },
 
     /**
@@ -766,15 +820,26 @@ export default defineComponent({
         if (incoming.length > 0) {
           const existingIds = new Set(this.danmakuItems.map((item) => item.id || item.idStr).filter(Boolean))
           const merged = this.danmakuItems.slice()
+          let isSorted = true
+          let prevProgress = merged.length > 0 ? (merged[merged.length - 1].progress ?? 0) : -Infinity
+
           for (const elem of incoming) {
             const elemId = elem.id || elem.idStr
             if (!elemId || !existingIds.has(elemId)) {
               if (elemId) { existingIds.add(elemId) }
-              merged.push(elem)
+              const frozenElem = Object.isFrozen(elem) ? elem : Object.freeze(elem)
+              const progress = frozenElem.progress ?? 0
+              if (progress < prevProgress) {
+                isSorted = false
+              }
+              prevProgress = progress
+              merged.push(frozenElem)
             }
           }
-          merged.sort((a, b) => (a.progress ?? 0) - (b.progress ?? 0))
-          this.danmakuItems = merged
+          if (!isSorted) {
+            merged.sort((a, b) => (a.progress ?? 0) - (b.progress ?? 0))
+          }
+          this.danmakuItems = Object.freeze(merged)
         }
 
         const updatedLoaded = new Set(this.danmakuLoadedSegments)
@@ -953,6 +1018,10 @@ export default defineComponent({
 
     handleVideoLoaded: function () {
       this.oneTimeTimestamp = null
+
+      if (this.deferredSecondaryCallback) {
+        this.deferredSecondaryCallback()
+      }
 
       if (!this.videoPlayerLoaded) {
         this.videoPlayerLoaded = true

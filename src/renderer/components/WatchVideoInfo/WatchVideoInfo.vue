@@ -64,9 +64,11 @@
             :to="`/channel/${channelId}`"
           >
             <img
-              :src="channelThumbnail"
+              :src="displayChannelThumbnail"
               :class="enableChannelLinks ? '' : 'initialCursor'"
               class="channelThumbnail"
+              decoding="async"
+              loading="lazy"
               alt=""
             >
           </component>
@@ -167,6 +169,7 @@ import FtSubscribeButton from '../FtSubscribeButton/FtSubscribeButton.vue'
 
 import store from '../../store'
 
+import { resizeBiliImage } from '../../helpers/api/bilibili'
 import { formatNumber, showToast, getLocalesWithFallback } from '../../helpers/utils'
 
 const props = defineProps({
@@ -280,6 +283,10 @@ const hideUnsubscribeButton = computed(() => store.getters.getHideUnsubscribeBut
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideUploader = computed(() => store.getters.getHideUploader)
+
+const displayChannelThumbnail = computed(() => {
+  return props.channelThumbnail ? resizeBiliImage(props.channelThumbnail, { width: 96, height: 96 }) : ''
+})
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideVideoLikesAndDislikes = computed(() => store.getters.getHideVideoLikesAndDislikes)
@@ -459,7 +466,7 @@ function updateMediaSessionMetadata() {
       title: props.title,
       artist: props.channelName,
       artwork: props.videoThumbnail
-        ? [{ src: props.videoThumbnail }]
+        ? [{ src: resizeBiliImage(props.videoThumbnail, { width: 672, height: 378 }) }]
         : []
     })
   }

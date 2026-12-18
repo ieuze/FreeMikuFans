@@ -18,8 +18,10 @@
       </div>
       <img
         v-else
-        :src="comment.authorThumb"
+        :src="authorThumbForDisplay"
         alt=""
+        decoding="async"
+        loading="lazy"
         class="commentThumbnail"
       >
     </component>
@@ -76,8 +78,9 @@
         :aria-label="t('Share.Open Link')"
       >
         <img
-          :src="pic.src"
+          :src="getCommentPictureSrc(pic.src)"
           alt=""
+          decoding="async"
           loading="lazy"
           class="commentPictureImg"
         >
@@ -97,9 +100,11 @@
         class="commentHeartBadge"
       >
         <img
-          :src="channelThumbnail"
+          :src="channelThumbnailForDisplay"
           :title="$t('Comments.Hearted')"
           :aria-label="$t('Comments.Hearted')"
+          decoding="async"
+          loading="lazy"
           class="commentHeartBadgeImg"
           alt=""
         >
@@ -182,7 +187,7 @@ import FtTimestampCatcher from '../FtTimestampCatcher.vue'
 import store from '../../store/index'
 
 import { copyToClipboard, formatNumber, getRelativeTimeFromDate, isNumberRounded, showToast } from '../../helpers/utils'
-import { getBilibiliCommentReplies } from '../../helpers/api/bilibili'
+import { getBilibiliCommentReplies, resizeBiliImage } from '../../helpers/api/bilibili'
 
 const { t } = useI18n()
 
@@ -230,6 +235,26 @@ const formattedLikeCount = computed(() => {
   const likes = props.comment.likes
   return likes && isNumberRounded(likes) ? formatNumber(likes, { notation: 'compact' }) : likes || ''
 })
+
+const authorThumbForDisplay = computed(() => {
+  return props.comment.authorThumb
+    ? resizeBiliImage(props.comment.authorThumb, { width: 96, height: 96 })
+    : ''
+})
+
+const channelThumbnailForDisplay = computed(() => {
+  return props.channelThumbnail
+    ? resizeBiliImage(props.channelThumbnail, { width: 96, height: 96 })
+    : ''
+})
+
+/**
+ * @param {string} src
+ * @returns {string}
+ */
+function getCommentPictureSrc(src) {
+  return src ? resizeBiliImage(src, { width: 480, height: 480, crop: false }) : ''
+}
 
 const showReplies = ref(false)
 const repliesLoading = ref(false)

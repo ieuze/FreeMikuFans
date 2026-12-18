@@ -3,9 +3,9 @@
     <div
       class="bannerContainer"
       :class="{
-        default: !normalizedBannerUrl
+        default: !displayBannerUrl
       }"
-      :style="normalizedBannerUrl ? { '--banner-url': `url('${normalizedBannerUrl}')` } : {}"
+      :style="displayBannerUrl ? { '--banner-url': `url('${displayBannerUrl}')` } : {}"
     />
 
     <div
@@ -19,9 +19,10 @@
           class="thumbnailContainer"
         >
           <img
-            v-if="normalizedThumbnailUrl"
+            v-if="displayThumbnailUrl"
             class="thumbnail"
-            :src="normalizedThumbnailUrl"
+            :src="displayThumbnailUrl"
+            decoding="async"
             alt=""
           >
           <FontAwesomeIcon
@@ -152,7 +153,7 @@ import FtInput from '../FtInput/FtInput.vue'
 
 import store from '../../store/index'
 
-import { fixUrl } from '../../helpers/api/bilibili'
+import { fixUrl, resizeBiliImage } from '../../helpers/api/bilibili'
 import { ctrlFHandler, formatSubscriberCount } from '../../helpers/utils'
 
 const props = defineProps({
@@ -223,12 +224,16 @@ const hideUnsubscribeButton = computed(() => {
   return store.getters.getHideUnsubscribeButton
 })
 
-const normalizedBannerUrl = computed(() => {
-  return props.bannerUrl ? fixUrl(props.bannerUrl) : ''
+const displayBannerUrl = computed(() => {
+  return props.bannerUrl ? resizeBiliImage(props.bannerUrl, { width: 1280, height: 320 }) : ''
 })
 
 const normalizedThumbnailUrl = computed(() => {
   return props.thumbnailUrl ? fixUrl(props.thumbnailUrl) : ''
+})
+
+const displayThumbnailUrl = computed(() => {
+  return normalizedThumbnailUrl.value ? resizeBiliImage(normalizedThumbnailUrl.value, { width: 192, height: 192 }) : ''
 })
 
 const formattedSubCount = computed(() => {
