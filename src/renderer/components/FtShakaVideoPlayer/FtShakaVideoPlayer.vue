@@ -882,7 +882,7 @@ function configureUI(firstTime = false) {
         played: 'var(--primary-color)'
       },
       showAudioCodec: false,
-      showVideoCodec: false,
+      showVideoCodec: true,
       volumeBarColors: {
         level: 'var(--primary-color)'
       },
@@ -2412,12 +2412,26 @@ function createSponsorBlockMarkers(duration) {
   )
 }
 
-function createChapterMarkers() {
-  if (!player || chapterMarkersCreated || props.chapters.length === 0) { return }
+function removeChapterMarkers() {
+  const seekBarContainer = container.value?.querySelector('.shaka-seek-bar-container')
+  if (!seekBarContainer) { return }
+
+  const existingMarkers = seekBarContainer.querySelectorAll('.chapterMarker')
+  existingMarkers.forEach(marker => marker.remove())
+  chapterMarkersCreated = false
+}
+
+function createChapterMarkers(forceReplace = false) {
+  if (!player || props.chapters.length === 0) { return }
+  if (chapterMarkersCreated && !forceReplace) { return }
 
   const { start, end } = player.seekRange()
   const duration = end - start
   if (!duration || duration <= 0) { return }
+
+  if (forceReplace) {
+    removeChapterMarkers()
+  }
 
   chapterMarkersCreated = true
 
@@ -2577,8 +2591,12 @@ watch(() => props.chaptersSrc, (newSrc) => {
 })
 
 watch(() => props.chapters, (newChapters) => {
-  if (hasLoaded.value && player && newChapters.length > 0) {
-    createChapterMarkers()
+  if (hasLoaded.value && player) {
+    if (newChapters.length > 0) {
+      createChapterMarkers(true)
+    } else {
+      removeChapterMarkers()
+    }
   }
 })
 

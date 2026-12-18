@@ -1593,6 +1593,21 @@ function normalizeBiliLanguageCode(lan) {
 }
 
 /**
+ * Format chapter start time in seconds as `"M:SS"` or `"H:MM:SS"`.
+ * @param {number} seconds
+ */
+function formatChapterTimestamp(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  const hours = Math.floor(total / 3600)
+  const mins = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`
+}
+
+/**
  * Fetch chapters (`view_points`) and subtitles (converted BCC -> WebVTT) from `/x/player/wbi/v2`.
  * @param {number | string} aid
  * @param {number | string} cid
@@ -1616,13 +1631,16 @@ export async function getBilibiliPlayerV2(aid, cid) {
   )
 
   const data = json.data || {}
-  const chapters = (Array.isArray(data.view_points) ? data.view_points : []).map(vp => ({
-    title: unescapeHtml(vp.content || ''),
-    startSeconds: Number(vp.from) || 0,
-    endSeconds: Number(vp.to) || 0,
-    timestamp: Number(vp.from) || 0,
-    thumbnail: fixUrl(vp.imgUrl || vp.logoUrl),
-  }))
+  const chapters = (Array.isArray(data.view_points) ? data.view_points : []).map(vp => {
+    const startSeconds = Number(vp.from) || 0
+    return {
+      title: unescapeHtml(vp.content || ''),
+      startSeconds,
+      endSeconds: Number(vp.to) || 0,
+      timestamp: formatChapterTimestamp(startSeconds),
+      thumbnail: fixUrl(vp.imgUrl || vp.logoUrl),
+    }
+  })
 
   const subtitleList = Array.isArray(data.subtitle?.subtitles) ? data.subtitle.subtitles : []
   const captions = []
@@ -1822,36 +1840,49 @@ export async function getBilibiliRanking(rid = 0) {
   return list.map(normalizeArchiveVideo)
 }
 
+let rcmdFreshIdx = 0
+
 /**
- * Fetch Bilibili Home Recommendations (`/x/web-interface/index/top/rcmd`).
+ * Fetch Bilibili Home Recommendations (`/x/web-interface/wbi/index/top/feed/rcmd` primary,
+ * with `/x/web-interface/index/top/rcmd` fallback).
+ * Increments `fresh_idx` / `fresh_idx_1h` / `brush` / `fetch_row` per call so every
+ * Refresh click returns fresh, distinct videos.
+ * @param {number} [freshIdx]
  */
-export async function getBilibiliHomeRcmd() {
+export async function getBilibiliHomeRcmd(freshIdx) {
+  const idx = typeof freshIdx === 'number' && freshIdx > 0 ? freshIdx : ++rcmdFreshIdx
+
   try {
-    const json = await biliApiGet(
-      `${HOME_RCMD_URL}?fresh_type=3`,
+    const wbiJson = await biliWbiGet(
+      HOME_RCMD_WBI_URL,
+      () => ({
+        web_location: '1430650',
+        fresh_type: '4',
+        feed_version: 'V8',
+        homepage_ver: '1',
+        fresh_idx: String(idx),
+        fresh_idx_1h: String(idx),
+        fetch_row: String((idx - 1) * 4 + 1),
+        brush: String(idx),
+        ps: '30',
+      }),
       { cookieMode: 'visitor' }
     )
-    const items = (Array.isArray(json.data?.item) ? json.data.item : [])
-      .filter(item => item && (item.bvid || item.goto === 'av'))
+    const items = (Array.isArray(wbiJson.data?.item) ? wbiJson.data.item : [])
+      .filter(item => item && item.goto === 'av' && item.bvid)
     if (items.length > 0) {
       return items.map(normalizeArchiveVideo)
     }
   } catch (err) {
-    console.warn('Home top/rcmd failed, falling back to WBI feed/rcmd:', err)
+    console.warn('Home WBI feed/rcmd failed, falling back to top/rcmd:', err)
   }
 
-  const wbiJson = await biliWbiGet(
-    HOME_RCMD_WBI_URL,
-    () => ({
-      fresh_type: '3',
-      ps: '12',
-      fresh_idx: '1',
-      fresh_idx_1h: '1',
-    }),
+  const json = await biliApiGet(
+    `${HOME_RCMD_URL}?fresh_type=3`,
     { cookieMode: 'visitor' }
   )
-  return (Array.isArray(wbiJson.data?.item) ? wbiJson.data.item : [])
-    .filter(item => item && (item.bvid || item.goto === 'av'))
+  return (Array.isArray(json.data?.item) ? json.data.item : [])
+    .filter(item => item && item.goto === 'av' && item.bvid)
     .map(normalizeArchiveVideo)
 }
 

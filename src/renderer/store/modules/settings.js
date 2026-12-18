@@ -180,7 +180,7 @@ const state = {
   defaultInterval: 5,
   defaultPlayback: 1,
   defaultProfile: MAIN_PROFILE_ID,
-  defaultQuality: '720',
+  defaultQuality: '1080',
   defaultSkipInterval: 5,
   defaultViewingMode: 'default',
   defaultVideoFormat: 'dash',

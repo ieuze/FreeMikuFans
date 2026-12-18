@@ -50,7 +50,7 @@
             :icon="['fa', 'tower-broadcast']"
             class="liveIcon"
           />
-          {{ isPremiere ? t("Video.Premiere") : t("Video.Live") }}
+          {{ t("Video.Live") }}
         </template>
         <template v-else-if="isUpcoming">
           {{ t("Video.Upcoming") }}
@@ -424,7 +424,6 @@ const is3D = ref(false)
 const hasCaptions = ref(false)
 const isUpcoming = ref(false)
 const isStation = ref(false)
-const isPremiere = ref(false)
 const isMusic = ref(false)
 const isPremium = ref(false)
 const hideViews = ref(false)
@@ -611,7 +610,7 @@ function handleOptionsClick(option) {
       moveVideoToTheBottom()
       break
     case 'copyBilibili':
-      copyToClipboard(getBilibiliVideoUrl(), { messageOnSuccess: t('Share.Copy Bilibili Link') })
+      copyToClipboard(getBilibiliVideoUrl(), { messageOnSuccess: t('Share.Bilibili URL copied to clipboard') })
       break
     case 'openBilibili':
       openExternalLink(getBilibiliVideoUrl())
@@ -850,9 +849,8 @@ function parseVideoData() {
 
   description.value = props.data.description ?? ''
   isStation.value = props.data.isStation === true
-  isPremiere.value = props.data.isPremiere === true
   isLive.value = !isStation.value && (props.data.isLive === true || props.data.liveNow === true)
-  isUpcoming.value = Boolean(props.data.isUpcoming || props.data.premiere)
+  isUpcoming.value = Boolean(props.data.isUpcoming)
   isMusic.value = props.data.isMusic === true
   is4k.value = Boolean(props.data.is4k)
   is8k.value = Boolean(props.data.is8k)

@@ -650,11 +650,20 @@ function stopLoop() {
   lastFrameMs = 0
 }
 
+function pruneUnloadedRequestedSegments() {
+  for (const seg of requestedSegments) {
+    if (!isSegmentLoaded(seg)) {
+      requestedSegments.delete(seg)
+    }
+  }
+}
+
 function handlePlay() {
   if (!props.enabled) { return }
   const videoEl = props.videoElement
   if (videoEl) {
     lastVideoTime = videoEl.currentTime
+    pruneUnloadedRequestedSegments()
     checkSegmentNeeded(videoEl.currentTime)
   }
   startLoop()
@@ -679,6 +688,7 @@ function handleSeeked() {
 
   clearActive()
   syncIndexToTime(videoEl.currentTime)
+  pruneUnloadedRequestedSegments()
   checkSegmentNeeded(videoEl.currentTime)
 
   if (props.enabled && !videoEl.paused && !videoEl.ended) {

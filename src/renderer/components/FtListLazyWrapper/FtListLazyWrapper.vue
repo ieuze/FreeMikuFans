@@ -94,10 +94,6 @@ const props = defineProps({
     type: Boolean,
     default: true,
   },
-  useHideUpcomingPremieresPreference: {
-    type: Boolean,
-    default: true,
-  },
   hideForbiddenTitles: {
     type: Boolean,
     default: true

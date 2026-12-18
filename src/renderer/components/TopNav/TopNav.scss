@@ -145,7 +145,8 @@
     cursor: pointer;
     display: flex;
     padding-block: 0;
-    padding-inline: 10px 25px;
+    padding-inline: 10px 20px;
+    text-decoration: none;
 
     &:hover {
       background-color: var(--side-nav-hover-color);
@@ -172,6 +173,7 @@
       background-repeat: no-repeat;
       background-size: 25px;
       block-size: 25px;
+      flex-shrink: 0;
       inline-size: 25px;
 
       @include top-nav-is-colored {
@@ -180,22 +182,20 @@
     }
 
     .logoText {
-      background-image: var(--logo-text);
-      background-position: right top;
-      background-repeat: no-repeat;
-      background-size: 100px;
-      block-size: 40px;
-      margin-inline-start: 5px;
-      position: relative;
-      inset-block-start: -3px;
-      inline-size: 100px;
+      color: var(--primary-text-color);
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      margin-inline-start: 8px;
+      white-space: nowrap;
 
       @media only screen and (width <= 680px) {
         display: none;
       }
 
       @include top-nav-is-colored {
-        background-image: var(--logo-text-bar-color);
+        color: var(--text-with-main-color);
       }
     }
   }

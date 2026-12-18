@@ -84,10 +84,6 @@ const DBActions = {
 
   SUBSCRIPTION_CACHE: {
     UPDATE_VIDEOS_BY_CHANNEL: 20,
-    UPDATE_LIVE_STREAMS_BY_CHANNEL: 21,
-    UPDATE_SHORTS_BY_CHANNEL: 22,
-    UPDATE_SHORTS_WITH_CHANNEL_PAGE_SHORTS_BY_CHANNEL: 23,
-    UPDATE_COMMUNITY_POSTS_BY_CHANNEL: 24,
   },
 }
 
@@ -123,10 +119,6 @@ const SyncEvents = {
 
   SUBSCRIPTION_CACHE: {
     UPDATE_VIDEOS_BY_CHANNEL: 20,
-    UPDATE_LIVE_STREAMS_BY_CHANNEL: 21,
-    UPDATE_SHORTS_BY_CHANNEL: 22,
-    UPDATE_SHORTS_WITH_CHANNEL_PAGE_SHORTS_BY_CHANNEL: 23,
-    UPDATE_COMMUNITY_POSTS_BY_CHANNEL: 24,
   },
 }
 
@@ -262,9 +254,6 @@ const SEARCH_RESULTS_DISPLAY_LIMIT = 14
 // max # of search history results we show when mixed with Bilibili search suggestions
 const MIXED_SEARCH_HISTORY_ENTRIES_DISPLAY_LIMIT = 4
 
-// Displayed on the about page and used in the main.js file to only allow bitcoin URLs with this wallet address to be opened
-const ABOUT_BITCOIN_ADDRESS = '1Lih7Ho5gnxb1CwPD4o59ss78pwo2T91eS'
-
 const LIGHT_BASE_THEMES = [
   'light',
   'pastelPink',
@@ -310,7 +299,6 @@ export {
   SEARCH_CHAR_LIMIT,
   SEARCH_RESULTS_DISPLAY_LIMIT,
   MIXED_SEARCH_HISTORY_ENTRIES_DISPLAY_LIMIT,
-  ABOUT_BITCOIN_ADDRESS,
   LIGHT_BASE_THEMES,
   DARK_BASE_THEMES,
   UI_SCALE,

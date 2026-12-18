@@ -76,9 +76,11 @@
         <div
           class="logoIcon"
         />
-        <div
+        <span
           class="logoText"
-        />
+        >
+          {{ brandName }}
+        </span>
       </RouterLink>
     </div>
     <div class="middle">
@@ -137,6 +139,9 @@ import { KeyboardShortcuts, MOBILE_WIDTH_THRESHOLD, SEARCH_RESULTS_DISPLAY_LIMIT
 import { debounce, localizeAndAddKeyboardShortcutToActionTitle, openInternalPath } from '../../helpers/utils'
 import { translateWindowTitle } from '../../helpers/strings'
 import { getBilibiliSearchSuggestions } from '../../helpers/api/bilibili'
+import packageDetails from '../../../../package.json'
+
+const brandName = packageDetails.productName
 
 const { t } = useI18n()
 const router = useRouter()

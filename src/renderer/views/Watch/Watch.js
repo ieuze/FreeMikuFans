@@ -146,6 +146,7 @@ export default defineComponent({
       isReloadingView: false,
       pendingReload: false,
       loadGeneration: 0,
+      attemptedFormats: new Set(),
     }
   },
   computed: {
@@ -378,6 +379,7 @@ export default defineComponent({
       this.thumbnailOnly = false
       this.customErrorIcon = null
       this.streamingDataExpiryDate = null
+      this.attemptedFormats = new Set()
       this.updateTitle()
     },
 
@@ -691,7 +693,9 @@ export default defineComponent({
             if (!this.hideChapters && Array.isArray(playerV2.chapters) && playerV2.chapters.length > 0) {
               const normalizedChapters = playerV2.chapters.map((chapter) => ({
                 title: chapter.title,
-                timestamp: chapter.timestamp || formatDurationAsTimestamp(chapter.startSeconds || 0),
+                timestamp: typeof chapter.timestamp === 'string' && chapter.timestamp.length > 0
+                  ? chapter.timestamp
+                  : formatDurationAsTimestamp(chapter.startSeconds || 0),
                 startSeconds: Number(chapter.startSeconds || 0),
                 endSeconds: Number(chapter.endSeconds || 0),
                 thumbnail: chapter.thumbnail || ''
@@ -1218,33 +1222,36 @@ export default defineComponent({
     },
 
     handleActiveFormatUnavailable: function () {
-      switch (this.activeFormat) {
-        case 'dash':
-          if (this.legacyFormats.length > 0) {
-            console.error('Unable to play DASH formats. Reverting to legacy formats...')
-            this.enableLegacyFormat()
-          } else {
-            console.error('Unable to play DASH formats. Reverting to audio formats...')
-            this.enableAudioFormat()
-          }
-          break
-        case 'legacy':
-          if (this.manifestSrc) {
-            console.error('Unable to play legacy formats. Reverting to audio formats...')
-            this.enableAudioFormat()
-          } else {
-            this.errorMessage = this.t('Video.Bilibili Error')
-          }
-          break
-        case 'audio':
-          if (this.manifestSrc) {
-            console.error('Unable to play audio formats. Reverting to DASH formats...')
-            this.enableDashFormat()
-          } else {
-            this.errorMessage = this.t('Video.Bilibili Error')
-          }
-          break
+      this.attemptedFormats.add(this.activeFormat)
+
+      const fallbackOrder = {
+        dash: ['legacy', 'audio'],
+        legacy: ['audio', 'dash'],
+        audio: ['dash', 'legacy'],
+      }[this.activeFormat] || []
+
+      for (const nextFormat of fallbackOrder) {
+        if (this.attemptedFormats.has(nextFormat)) { continue }
+
+        if (nextFormat === 'legacy' && this.legacyFormats.length > 0) {
+          console.error(`Unable to play ${this.activeFormat} formats. Reverting to legacy formats...`)
+          this.enableLegacyFormat()
+          return
+        }
+        if (nextFormat === 'audio' && this.manifestSrc) {
+          console.error(`Unable to play ${this.activeFormat} formats. Reverting to audio formats...`)
+          this.enableAudioFormat()
+          return
+        }
+        if (nextFormat === 'dash' && this.manifestSrc) {
+          console.error(`Unable to play ${this.activeFormat} formats. Reverting to DASH formats...`)
+          this.enableDashFormat()
+          return
+        }
       }
+
+      console.error('All playback formats failed for this video.')
+      this.errorMessage = this.t('Video.Bilibili Error')
     },
 
     pausePlayer: function () {

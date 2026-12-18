@@ -320,7 +320,7 @@ function runApp() {
     app.removeAsDefaultProtocolClient('freemikufans')
 
     // If we are running a non-packaged version of the app && on windows
-    if (process.env.NODE_ENV === 'development' && process.platform === 'win32') {
+    if (process.defaultApp && process.platform === 'win32') {
       // Set the path of electron.exe and your app.
       // These two additional parameters are only available on windows.
       app.setAsDefaultProtocolClient('freemikufans', process.execPath, [path.resolve(process.argv[1])])
@@ -694,14 +694,17 @@ function runApp() {
 
             response.on('end', () => {
               const data = Buffer.concat(chunks)
-
-              const expiryTimestamp = extractExpiryTimestamp(response.headers)
+              const status = response.statusCode
               const mimeType = response.headers['content-type']
 
-              imageCache.add(url, mimeType, data, expiryTimestamp)
+              if (status >= 200 && status < 300) {
+                const expiryTimestamp = extractExpiryTimestamp(response.headers)
+                imageCache.add(url, mimeType, data, expiryTimestamp)
+              }
 
               resolve(new Response(data, {
-                headers: { 'content-type': mimeType }
+                status,
+                headers: mimeType ? { 'content-type': mimeType } : {}
               }))
             })
 
@@ -1261,6 +1264,124 @@ function runApp() {
     })
   })
 
+  const DENYLISTED_NET_REQUEST_HEADERS = new Set([
+    'content-length',
+    'host',
+    'connection',
+    'transfer-encoding',
+    'keep-alive',
+    'upgrade',
+    'te',
+    'trailer',
+    'cookie2',
+  ])
+
+  /**
+   * Executes a single HTTP(S) request through Electron's `net.request` bound to `session.defaultSession`
+   * so configured proxy settings are always honored, while setting `useSessionCookies: false` and
+   * `redirect: 'manual'` so explicit headers/cookies and redirect targets stay strictly controlled.
+   *
+   * @param {string} targetUrl
+   * @param {{ method?: string, headers?: Record<string, string>, body?: string | null, timeoutMs?: number }} [options]
+   * @returns {Promise<{ ok: boolean, status: number, redirectUrl: string | null, headers: Record<string, string>, body: Buffer }>}
+   */
+  function performBiliNetRequest(targetUrl, { method = 'GET', headers = {}, body = null, timeoutMs = 30_000 } = {}) {
+    return new Promise((resolve, reject) => {
+      const req = net.request({
+        method,
+        url: targetUrl,
+        session: session.defaultSession,
+        useSessionCookies: false,
+        redirect: 'manual',
+      })
+
+      let settled = false
+      const timer = setTimeout(() => {
+        if (settled) { return }
+        settled = true
+        req.abort()
+        reject(new Error(`Request timed out after ${timeoutMs}ms`))
+      }, timeoutMs)
+
+      const targetIsHttp = targetUrl.startsWith('http://')
+      for (const [key, value] of Object.entries(headers)) {
+        const lower = key.toLowerCase()
+        if (DENYLISTED_NET_REQUEST_HEADERS.has(lower)) { continue }
+        // Chromium net.request blocks an https:// Referer sent on an http:// downgrade
+        if (targetIsHttp && lower === 'referer' && value.startsWith('https://')) { continue }
+        req.setHeader(key, value)
+      }
+
+      /**
+       * @param {Record<string, string | string[]>} rawHeaders
+       * @returns {Record<string, string>}
+       */
+      const normalizeResponseHeaders = (rawHeaders) => {
+        /** @type {Record<string, string>} */
+        const normalized = {}
+        if (!rawHeaders) { return normalized }
+        for (const [key, value] of Object.entries(rawHeaders)) {
+          const lower = key.toLowerCase()
+          if (lower === 'set-cookie') { continue }
+          normalized[lower] = Array.isArray(value) ? value.join(', ') : String(value)
+        }
+        return normalized
+      }
+
+      req.on('redirect', (statusCode, _method, redirectUrl, responseHeaders) => {
+        if (settled) { return }
+        settled = true
+        clearTimeout(timer)
+        req.abort()
+        resolve({
+          ok: false,
+          status: statusCode,
+          redirectUrl: redirectUrl || null,
+          headers: normalizeResponseHeaders(responseHeaders),
+          body: Buffer.alloc(0),
+        })
+      })
+
+      req.on('response', (response) => {
+        const chunks = []
+        response.on('data', (chunk) => {
+          chunks.push(chunk)
+        })
+        response.on('end', () => {
+          if (settled) { return }
+          settled = true
+          clearTimeout(timer)
+          const status = response.statusCode
+          resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            redirectUrl: null,
+            headers: normalizeResponseHeaders(response.headers),
+            body: Buffer.concat(chunks),
+          })
+        })
+        response.on('error', (err) => {
+          if (settled) { return }
+          settled = true
+          clearTimeout(timer)
+          reject(err)
+        })
+      })
+
+      req.on('error', (err) => {
+        if (settled) { return }
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      })
+
+      if (typeof body === 'string' && method !== 'GET' && method !== 'HEAD') {
+        req.write(body)
+      }
+      req.end()
+    })
+  }
+
   ipcMain.handle(IpcChannels.BILI_FETCH, async (event, options) => {
     if (!isFreeTubeUrl(event.senderFrame.url)) {
       return
@@ -1270,12 +1391,12 @@ function runApp() {
       throw new Error('Invalid biliFetch options')
     }
 
-    const parsedUrl = parseAllowedBiliUrl(options.url)
-    if (parsedUrl === null) {
+    let currentUrl = parseAllowedBiliUrl(options.url)
+    if (currentUrl === null) {
       throw new Error('Blocked URL for biliFetch')
     }
 
-    const method = typeof options.method === 'string' ? options.method.toUpperCase() : 'GET'
+    let method = typeof options.method === 'string' ? options.method.toUpperCase() : 'GET'
     if (method !== 'GET' && method !== 'POST' && method !== 'HEAD') {
       throw new Error(`Unsupported biliFetch method: ${method}`)
     }
@@ -1290,21 +1411,53 @@ function runApp() {
       }
     }
 
-    /** @type {RequestInit} */
-    const fetchInit = {
-      method,
-      headers: requestHeaders,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(30_000),
+    let body = method !== 'GET' && method !== 'HEAD' && typeof options.body === 'string'
+      ? options.body
+      : null
+
+    const MAX_REDIRECT_HOPS = 3
+    let response = null
+
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+      response = await performBiliNetRequest(currentUrl.href, {
+        method,
+        headers: requestHeaders,
+        body,
+        timeoutMs: 30_000,
+      })
+
+      if (!response.redirectUrl) {
+        break
+      }
+
+      if (hop === MAX_REDIRECT_HOPS) {
+        throw new Error('Too many redirects for biliFetch')
+      }
+
+      const resolvedRedirect = URL.parse(response.redirectUrl, currentUrl.href)
+      const nextAllowedUrl = resolvedRedirect ? parseAllowedBiliUrl(resolvedRedirect.href) : null
+      if (nextAllowedUrl === null) {
+        throw new Error('Blocked redirect URL for biliFetch')
+      }
+
+      if (nextAllowedUrl.hostname.toLowerCase() !== currentUrl.hostname.toLowerCase()) {
+        for (const key of Object.keys(requestHeaders)) {
+          if (key.toLowerCase() === 'cookie') {
+            delete requestHeaders[key]
+          }
+        }
+      }
+
+      if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
+        method = 'GET'
+        body = null
+      }
+
+      currentUrl = nextAllowedUrl
     }
 
-    if (method !== 'GET' && method !== 'HEAD' && typeof options.body === 'string') {
-      fetchInit.body = options.body
-    }
-
-    const response = await fetch(parsedUrl.href, fetchInit)
-    const responseHeaders = Object.fromEntries(response.headers.entries())
-    const rawBuf = Buffer.from(await response.arrayBuffer())
+    const responseHeaders = response.headers
+    const rawBuf = response.body
 
     let finalBuf = rawBuf
     if (options.inflateRaw && rawBuf.length > 0) {
@@ -1313,7 +1466,7 @@ function runApp() {
         try {
           finalBuf = inflateRawSync(rawBuf)
         } catch {
-          // Response was already decompressed by fetch or is plain text
+          // Response was already decompressed by net.request or is plain text
           finalBuf = rawBuf
         }
       }
@@ -1355,16 +1508,13 @@ function runApp() {
     }
 
     try {
-      const response = await fetch(parsedUrl.href, {
+      const response = await performBiliNetRequest(parsedUrl.href, {
         method: 'GET',
-        redirect: 'manual',
         headers: fixedUserAgent ? { 'User-Agent': fixedUserAgent } : {},
-        signal: AbortSignal.timeout(15_000),
+        timeoutMs: 15_000,
       })
 
-      const location = response.headers.get('location')
-      response.body?.cancel().catch(() => {})
-
+      const location = response.redirectUrl || response.headers.location
       if (!location) {
         return null
       }
@@ -2100,42 +2250,6 @@ function runApp() {
             IpcChannels.SYNC_SUBSCRIPTION_CACHE,
             event,
             { event: SyncEvents.SUBSCRIPTION_CACHE.UPDATE_VIDEOS_BY_CHANNEL, data }
-          )
-          return null
-
-        case DBActions.SUBSCRIPTION_CACHE.UPDATE_LIVE_STREAMS_BY_CHANNEL:
-          await baseHandlers.subscriptionCache.updateLiveStreamsByChannelId(data.channelId, data.entries, data.timestamp)
-          syncOtherWindows(
-            IpcChannels.SYNC_SUBSCRIPTION_CACHE,
-            event,
-            { event: SyncEvents.SUBSCRIPTION_CACHE.UPDATE_LIVE_STREAMS_BY_CHANNEL, data }
-          )
-          return null
-
-        case DBActions.SUBSCRIPTION_CACHE.UPDATE_SHORTS_BY_CHANNEL:
-          await baseHandlers.subscriptionCache.updateShortsByChannelId(data.channelId, data.entries, data.timestamp)
-          syncOtherWindows(
-            IpcChannels.SYNC_SUBSCRIPTION_CACHE,
-            event,
-            { event: SyncEvents.SUBSCRIPTION_CACHE.UPDATE_SHORTS_BY_CHANNEL, data }
-          )
-          return null
-
-        case DBActions.SUBSCRIPTION_CACHE.UPDATE_SHORTS_WITH_CHANNEL_PAGE_SHORTS_BY_CHANNEL:
-          await baseHandlers.subscriptionCache.updateShortsWithChannelPageShortsByChannelId(data.channelId, data.entries)
-          syncOtherWindows(
-            IpcChannels.SYNC_SUBSCRIPTION_CACHE,
-            event,
-            { event: SyncEvents.SUBSCRIPTION_CACHE.UPDATE_SHORTS_WITH_CHANNEL_PAGE_SHORTS_BY_CHANNEL, data }
-          )
-          return null
-
-        case DBActions.SUBSCRIPTION_CACHE.UPDATE_COMMUNITY_POSTS_BY_CHANNEL:
-          await baseHandlers.subscriptionCache.updateCommunityPostsByChannelId(data.channelId, data.entries, data.timestamp)
-          syncOtherWindows(
-            IpcChannels.SYNC_SUBSCRIPTION_CACHE,
-            event,
-            { event: SyncEvents.SUBSCRIPTION_CACHE.UPDATE_COMMUNITY_POSTS_BY_CHANNEL, data }
           )
           return null
 

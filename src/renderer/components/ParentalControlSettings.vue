@@ -11,12 +11,6 @@
           @change="updateHideUnsubscribeButton"
         />
         <FtToggleSwitch
-          :label="$t('Settings.Parental Control Settings.Show Family Friendly Only')"
-          compact
-          :default-value="showFamilyFriendlyOnly"
-          @change="updateShowFamilyFriendlyOnly"
-        />
-        <FtToggleSwitch
           :label="$t('Settings.Parental Control Settings.Disable Channel Links')"
           compact
           :default-value="disableChannelLinks"
@@ -61,10 +55,6 @@ const hideUploader = computed(() => {
   return store.getters.getHideUploader
 })
 
-const showFamilyFriendlyOnly = computed(() => {
-  return store.getters.getShowFamilyFriendlyOnly
-})
-
 const disableChannelLinks = computed(() => {
   return store.getters.getDisableChannelLinks
 })
@@ -88,13 +78,6 @@ function updateHideUnsubscribeButton(value) {
  */
 function updateHideUploader(value) {
   store.dispatch('updateHideUploader', value)
-}
-
-/**
- * @param {boolean} value
- */
-function updateShowFamilyFriendlyOnly(value) {
-  store.dispatch('updateShowFamilyFriendlyOnly', value)
 }
 
 /**

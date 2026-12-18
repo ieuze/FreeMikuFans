@@ -19,9 +19,7 @@ export function isFreeTubeUrl(url) {
 
 const ALLOWED_BILI_FETCH_EXACT_HOSTS = new Set([
   'bilibili.com',
-  'b23.tv',
   'bsbsb.top',
-  'api.sponsor.ajay.app',
 ])
 
 const ALLOWED_BILI_FETCH_SUFFIXES = [
@@ -30,7 +28,6 @@ const ALLOWED_BILI_FETCH_SUFFIXES = [
   '.bilivideo.com',
   '.bilivideo.cn',
   '.akamaized.net',
-  '.b23.tv',
   '.bsbsb.top',
 ]
 

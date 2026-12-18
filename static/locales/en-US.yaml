@@ -905,7 +905,7 @@ Channel:
     Video hidden by FreeTube: Video hidden by FreeTube
 Video:
   IP block: 'YouTube has blocked your IP address from watching videos, or this video may contain content featuring minors that YouTube restricts access to for signed-out users. If this is an IP block, try switching to a different VPN or proxy.'
-  MembersOnly: Members-only videos cannot be watched with FreeTube as they require Google login and paid membership to the uploader's channel.
+  MembersOnly: This video requires Bilibili VIP or paid access. You can configure your Bilibili SESSDATA cookie in General Settings to watch eligible videos.
   AgeRestricted: Age-restricted videos cannot be watched with FreeTube as they require Google login and using an age-verified YouTube account.
   DRMProtected: DRM protected videos cannot be played in FreeTube, as they require proprietary, closed source components. If you want to watch this video please watch it on the official YouTube website in a DRM enabled web browser.
   Private: Private videos cannot be watched in FreeTube as they require Google login and ownership of the video.
@@ -1093,6 +1093,8 @@ Share:
   Open Embed: Open Embed
   Open in Bilibili: Open in Bilibili
   Copy Bilibili Link: Copy Bilibili Link
+  Bilibili URL copied to clipboard: Bilibili URL copied to clipboard
+  Bilibili Embed URL copied to clipboard: Bilibili Embed URL copied to clipboard
   # On Click
   Invidious URL copied to clipboard: Invidious URL copied to clipboard
   Invidious Embed URL copied to clipboard: Invidious Embed URL copied to clipboard

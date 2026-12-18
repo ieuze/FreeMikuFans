@@ -5,26 +5,20 @@
     <div class="switchColumnGrid">
       <div class="switchColumn">
         <FtToggleSwitch
-          :label="t('Settings.General Settings.Check for Updates')"
-          :default-value="checkForUpdates"
-          :compact="true"
-          @change="updateCheckForUpdates"
-        />
-        <FtToggleSwitch
           :label="t('Settings.General Settings.Auto Load Next Page.Label')"
           :default-value="generalAutoLoadMorePaginatedItemsEnabled"
           :compact="true"
           :tooltip="t('Settings.General Settings.Auto Load Next Page.Tooltip')"
           @change="updateGeneralAutoLoadMorePaginatedItemsEnabled"
         />
-      </div>
-      <div class="switchColumn">
         <FtToggleSwitch
           :label="t('Settings.General Settings.Enable Search Suggestions')"
           :default-value="enableSearchSuggestions"
           :compact="true"
           @change="updateEnableSearchSuggestions"
         />
+      </div>
+      <div class="switchColumn">
         <FtToggleSwitch
           v-if="USING_ELECTRON"
           :label="t('Settings.General Settings.Open Deep Links In New Window')"
@@ -148,16 +142,6 @@ if (process.env.IS_ELECTRON && process.platform === 'linux') {
 }
 
 /** @type {import('vue').ComputedRef<boolean>} */
-const checkForUpdates = computed(() => store.getters.getCheckForUpdates)
-
-/**
- * @param {boolean} value
- */
-function updateCheckForUpdates(value) {
-  store.dispatch('updateCheckForUpdates', value)
-}
-
-/** @type {import('vue').ComputedRef<boolean>} */
 const generalAutoLoadMorePaginatedItemsEnabled = computed(() => {
   return store.getters.getGeneralAutoLoadMorePaginatedItemsEnabled
 })
@@ -271,13 +255,10 @@ function updateListType(value) {
   store.dispatch('updateListType', value)
 }
 
-const THUMBNAIL_TYPE_VALUES = ['', 'start', 'middle', 'end', 'hidden', 'blur']
+const THUMBNAIL_TYPE_VALUES = ['', 'hidden', 'blur']
 
 const thumbnailTypeNames = computed(() => [
   t('Settings.General Settings.Thumbnail Preference.Default'),
-  t('Settings.General Settings.Thumbnail Preference.Beginning'),
-  t('Settings.General Settings.Thumbnail Preference.Middle'),
-  t('Settings.General Settings.Thumbnail Preference.End'),
   t('Settings.General Settings.Thumbnail Preference.Hidden'),
   t('Settings.General Settings.Thumbnail Preference.Blur')
 ])
@@ -285,13 +266,15 @@ const thumbnailTypeNames = computed(() => [
 /** @type {import('vue').ComputedRef<boolean>} */
 const blurThumbnails = computed(() => store.getters.getBlurThumbnails)
 
-/** @type {import('vue').ComputedRef<'' | 'start' | 'middle' | 'end' | 'hidden' | 'blur'>} */
+/** @type {import('vue').ComputedRef<'' | 'hidden' | 'blur'>} */
 const thumbnailPreference = computed(() => {
-  return blurThumbnails.value ? 'blur' : store.getters.getThumbnailPreference
+  if (blurThumbnails.value) { return 'blur' }
+  const stored = store.getters.getThumbnailPreference
+  return stored === 'hidden' ? 'hidden' : ''
 })
 
 /**
- * @param {'' | 'start' | 'middle' | 'end' | 'hidden' | 'blur'} value
+ * @param {'' | 'hidden' | 'blur'} value
  */
 function handleThumbnailPreferenceChange(value) {
   store.dispatch('updateBlurThumbnails', value === 'blur')

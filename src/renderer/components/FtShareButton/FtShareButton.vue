@@ -185,7 +185,7 @@ function openBilibili() {
 }
 
 function copyBilibili() {
-  copyToClipboard(getFinalUrl(bilibiliURL.value), { messageOnSuccess: t('Share.Copy Bilibili Link') })
+  copyToClipboard(getFinalUrl(bilibiliURL.value), { messageOnSuccess: t('Share.Bilibili URL copied to clipboard') })
   iconButton.value?.hideDropdown()
 }
 
@@ -195,7 +195,7 @@ function openBilibiliEmbed() {
 }
 
 function copyBilibiliEmbed() {
-  copyToClipboard(getFinalUrl(bilibiliEmbedURL.value), { messageOnSuccess: t('Share.Copy Embed') })
+  copyToClipboard(getFinalUrl(bilibiliEmbedURL.value), { messageOnSuccess: t('Share.Bilibili Embed URL copied to clipboard') })
   iconButton.value?.hideDropdown()
 }
 
