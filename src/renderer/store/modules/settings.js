@@ -2,6 +2,7 @@ import i18n, { loadLocale } from '../../i18n/index'
 import allLocales from '../../../../static/locales/activeLocales.json'
 import { MAIN_PROFILE_ID, SyncEvents } from '../../../constants'
 import { DBSettingHandlers } from '../../../datastores/handlers/index'
+import { setUserSessdata } from '../../helpers/api/bilibili'
 import { getSystemLocale, showToast } from '../../helpers/utils'
 
 /*
@@ -160,13 +161,20 @@ const defaultSideEffectsTriggerId = settingId =>
 const state = {
   autoplayPlaylists: true,
   autoplayVideos: true,
-  backendFallback: false,
-  backendPreference: !process.env.SUPPORTS_LOCAL_API ? 'invidious' : 'local',
   barColor: false,
-  checkForUpdates: true,
+  checkForUpdates: false,
   baseTheme: 'system',
   mainColor: 'Red',
   secColor: 'Blue',
+  danmakuEnabled: true,
+  danmakuOpacity: 0.85,
+  danmakuFontSize: 24,
+  danmakuSpeed: 1,
+  danmakuArea: 0.75,
+  danmakuHideScroll: false,
+  danmakuHideTop: false,
+  danmakuHideBottom: false,
+  danmakuBlockKeywords: '[]',
   defaultAutoplayInterruptionIntervalHours: 3,
   defaultCaptionSettings: '{}',
   defaultInterval: 5,
@@ -191,14 +199,7 @@ const state = {
   showAddedExternalPlayerCustomArgs: true,
   expandSideBar: false,
   hideActiveSubscriptions: false,
-  hideChannelCommunity: false,
-  hideChannelHome: false,
   hideChannelPlaylists: false,
-  hideChannelReleases: false,
-  hideChannelPodcasts: false,
-  hideChannelCourses: false,
-  hideChannelShows: false,
-  hideChannelShorts: false,
   hideChannelSubscriptions: false,
   hideCommentLikes: false,
   hideCommentPhotos: false,
@@ -209,8 +210,6 @@ const state = {
   showAddedChannelsHidden: true,
   showAddedForbiddenTitles: true,
   hideVideoDescription: false,
-  hideLiveChat: false,
-  hideLiveStreams: false,
   hideHeaderLogo: false,
   hidePlaylists: false,
   hidePopularVideos: false,
@@ -218,12 +217,8 @@ const state = {
   hideSearchBar: false,
   hideSharingActions: false,
   hideSubscriptionsVideos: false,
-  hideSubscriptionsShorts: false,
-  hideSubscriptionsLive: false,
-  hideSubscriptionsCommunity: false,
   hideTrendingVideos: false,
   hideUnsubscribeButton: false,
-  hideUpcomingPremieres: false,
   hideVideoLikesAndDislikes: false,
   hideVideoViews: false,
   hideWatchedSubs: false,
@@ -244,8 +239,6 @@ const state = {
   proxyUsername: '',
   proxyPassword: '',
   proxyProtocol: 'socks5',
-  proxyVideos: !process.env.SUPPORTS_LOCAL_API,
-  region: 'US',
   rememberHistory: true,
   rememberSearchHistory: true,
   // 'auto', 'semi-auto', 'never'
@@ -253,7 +246,7 @@ const state = {
   saveVideoHistoryWithLastViewedPlaylist: true,
   showFamilyFriendlyOnly: false,
   sponsorBlockShowSkippedToast: true,
-  sponsorBlockUrl: 'https://sponsor.ajay.app',
+  sponsorBlockUrl: 'https://bsbsb.top',
   sponsorBlockSponsor: {
     color: 'Green',
     skip: 'autoSkip'
@@ -290,7 +283,6 @@ const state = {
   blurThumbnails: false,
   useProxy: false,
   userPlaylistSortOrder: 'date_added_descending',
-  useRssFeeds: false,
   useSponsorBlock: false,
   videoVolumeMouseScroll: false,
   videoPlaybackRateMouseScroll: false,
@@ -305,9 +297,6 @@ const state = {
   settingsSectionSortEnabled: false,
   fetchSubscriptionsAutomatically: true,
   settingsPassword: '',
-  useDeArrowTitles: false,
-  useDeArrowThumbnails: false,
-  deArrowThumbnailGeneratorUrl: 'https://dearrow-thumb.ajay.app',
   sponsorBlockExcludedChannels: '[]',
   sponsorBlockShowExcludedChannels: true,
   // This makes the `favorites` playlist uses as quick bookmark target
@@ -317,8 +306,8 @@ const state = {
   hideToTrayOnMinimize: false,
 
   // The settings below have side effects
+  bilibiliSessdata: '',
   currentLocale: 'system',
-  defaultInvidiousInstance: '',
   defaultVolume: 1,
   uiScale: 100,
   userPlaylistsSortBy: 'latest_played_first',
@@ -326,7 +315,11 @@ const state = {
 }
 
 const sideEffectHandlers = {
-  currentLocale: async ({ dispatch }, value) => {
+  bilibiliSessdata: (_, value) => {
+    setUserSessdata(value)
+  },
+
+  currentLocale: async (_, value) => {
     const fallbackLocale = 'en-US'
 
     let targetLocale = value
@@ -389,13 +382,6 @@ const sideEffectHandlers = {
     await Promise.allSettled(loadPromises)
 
     i18n.global.locale.value = targetLocale
-    await dispatch('getRegionData', targetLocale)
-  },
-
-  defaultInvidiousInstance: ({ commit, rootState }, value) => {
-    if (value !== '' && rootState.invidious.currentInvidiousInstance !== value) {
-      commit('setCurrentInvidiousInstance', value)
-    }
   },
 
   defaultVolume: (_, value) => {
@@ -449,10 +435,8 @@ export const NON_TRANSFERABLE_SETTINGS = new Set([
   'screenshotAskPath',
   'screenshotFolderPath',
 
-  /* Depends on process.env.SUPPORTS_LOCAL_API */
-  'backendFallback',
-  'backendPreference',
-  'proxyVideos',
+  // Sensitive account credentials (never export)
+  'bilibiliSessdata',
 ])
 
 const customState = {
@@ -662,22 +646,6 @@ const customActions = {
         switch (event) {
           case SyncEvents.SUBSCRIPTION_CACHE.UPDATE_VIDEOS_BY_CHANNEL:
             commit('updateVideoCacheByChannel', data)
-            break
-
-          case SyncEvents.SUBSCRIPTION_CACHE.UPDATE_LIVE_STREAMS_BY_CHANNEL:
-            commit('updateLiveCacheByChannel', data)
-            break
-
-          case SyncEvents.SUBSCRIPTION_CACHE.UPDATE_SHORTS_BY_CHANNEL:
-            commit('updateShortsCacheByChannel', data)
-            break
-
-          case SyncEvents.SUBSCRIPTION_CACHE.UPDATE_SHORTS_WITH_CHANNEL_PAGE_SHORTS_BY_CHANNEL:
-            commit('updateShortsCacheWithChannelPageShorts', data)
-            break
-
-          case SyncEvents.SUBSCRIPTION_CACHE.UPDATE_COMMUNITY_POSTS_BY_CHANNEL:
-            commit('updatePostsCacheByChannel', data)
             break
 
           case SyncEvents.GENERAL.DELETE_MULTIPLE:

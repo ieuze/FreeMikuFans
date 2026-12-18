@@ -1,79 +1,42 @@
-import { invidiousGetChannelInfo } from './api/invidious'
-import { getLocalChannel, parseLocalChannelHeader } from './api/local'
+import { getBilibiliChannelInfo } from './api/bilibili'
 
 /**
- * @param {string} id
- * @param {{
- *   preference: string,
- *   fallback: boolean,
- *   invalid: boolean,
- * }} backendOptions
+ * Check whether an ID is a valid numeric Bilibili UP主 `mid`.
+ * @param {string | number} id
+ * @returns {boolean}
  */
-async function findChannelById(id, backendOptions) {
-  try {
-    if (!process.env.SUPPORTS_LOCAL_API || backendOptions.preference === 'invidious') {
-      return await invidiousGetChannelInfo(id)
-    } else {
-      return await getLocalChannel(id)
-    }
-  } catch (err) {
-    // don't bother with fallback if channel doesn't exist
-    if (err.message && err.message === 'This channel does not exist.') {
-      return { invalid: true }
-    }
-    if (process.env.SUPPORTS_LOCAL_API && backendOptions.fallback) {
-      if (backendOptions.preference === 'invidious') {
-        return await getLocalChannel(id)
-      }
-      if (backendOptions.preference === 'local') {
-        return await invidiousGetChannelInfo(id)
-      }
-    } else {
-      throw err
-    }
-  }
+export function checkBilibiliChannelId(id) {
+  return /^\d+$/.test(String(id ?? '').trim())
 }
 
 /**
- * @param {string} id
- * @param {{
- *   preference: string,
- *   fallback: boolean,
- * }} backendOptions
- * @returns {Promise<{icon: string, iconHref: string, preferredName: string} | { invalidId: boolean }>}
+ * Look up a Bilibili UP主's display name, avatar, and route link for tag chips
+ * (hidden channels & SponsorBlock excluded channels).
+ * @param {string | number} id
+ * @returns {Promise<{ icon: string, iconHref: string, preferredName: string } | { invalidId: boolean }>}
  */
-export async function findChannelTagInfo(id, backendOptions) {
-  if (!checkYoutubeChannelId(id)) return { invalidId: true }
+export async function findChannelTagInfo(id) {
+  const trimmed = String(id ?? '').trim()
+  if (!checkBilibiliChannelId(trimmed)) {
+    return { invalidId: true }
+  }
+
   try {
-    const channel = await findChannelById(id, backendOptions)
-    if (!process.env.SUPPORTS_LOCAL_API || backendOptions.preference === 'invidious') {
-      if (channel.invalid) return { invalidId: true }
-      return {
-        preferredName: channel.author,
-        icon: channel.authorThumbnails[0].url
-      }
-    } else {
-      if (channel.alert) return { invalidId: true }
+    const channel = await getBilibiliChannelInfo(trimmed)
+    if (!channel || !channel.name) {
+      return { invalidId: true }
+    }
 
-      const { name, thumbnailUrl } = parseLocalChannelHeader(channel)
-
-      return {
-        preferredName: name,
-        icon: thumbnailUrl,
-        iconHref: `/channel/${id}`
-      }
+    return {
+      preferredName: channel.name,
+      icon: channel.thumbnail || '',
+      iconHref: `/channel/${channel.id}`,
     }
   } catch (err) {
+    if (err.biliCode === -404) {
+      return { invalidId: true }
+    }
     console.error(err)
     return { preferredName: '', icon: '', iconHref: '', err }
   }
-}
-
-/**
- * Check whether Id provided might be a YouTube Id
- * @param {string} id
- * @returns {boolean}
- */
-export function checkYoutubeChannelId(id) {
-  return /^UC[\w-]{22}$/.test(id)
 }

@@ -207,12 +207,12 @@ const actions = {
           videoData.type = 'video'
         }
         // Undesired attributes, even with `null` values
+        // NOTE: Keep `videoThumbnails` — Bilibili thumbnails cannot be derived from `bvid`!
         [
           'authorUrl',
           'description',
           'index',
           'liveNow',
-          'videoThumbnails',
           'viewCount',
         ].forEach(attrName => {
           if (typeof videoData[attrName] !== 'undefined') {

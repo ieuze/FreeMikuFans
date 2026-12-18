@@ -1,101 +1,137 @@
 import store from '../store/index'
+import { fixUrl, getBilibiliChannelVideos } from './api/bilibili'
+
+const CHUNK_SIZE = 3
+const CHUNK_DELAY_MS = 400
 
 /**
- * Filtering and sort based on user preferences
+ * Sort subscription feed videos newest-first, deduplicating by `videoId`
+ * while preserving `videoThumbnails`.
  * @param {any[]} videos
+ * @returns {any[]}
  */
 export function updateVideoListAfterProcessing(videos) {
-  let videoList = videos
+  const seen = new Set()
+  const videoList = []
 
-  if (store.getters.getHideLiveStreams) {
-    videoList = videoList.filter(item => {
-      return (!item.liveNow && !item.isUpcoming)
-    })
-  }
-
-  if (store.getters.getHideUpcomingPremieres) {
-    videoList = videoList.filter(item => {
-      if (item.isRSS) {
-        // viewCount is our only method of detecting premieres in RSS
-        // data without sending an additional request.
-        // If we ever get a better flag, use it here instead.
-        return item.viewCount !== '0'
-      }
-      // Observed for premieres in Local API Subscriptions.
-      return (item.premiereDate == null ||
-        // Invidious API
-        // `premiereTimestamp` only available on premiered videos
-        // https://docs.invidious.io/api/common_types/#videoobject
-        item.premiereTimestamp == null
-      )
-    })
+  for (const item of videos) {
+    if (!item || !item.videoId || seen.has(item.videoId)) continue
+    seen.add(item.videoId)
+    videoList.push(item)
   }
 
   videoList.sort((a, b) => {
-    return b.published - a.published
+    return (b.published || 0) - (a.published || 0)
   })
 
   return videoList
 }
 
 /**
- * @param {string} rssString
- * @param {string} channelId
+ * Fetch the latest uploaded videos for a single subscribed Bilibili UP主 (`mid`)
+ * via the Android cursor API (`order: 'pubdate'`), preserving `videoThumbnails`.
+ * @param {{ id: string, name?: string, thumbnail?: string }} channel
+ * @returns {Promise<{ videos: any[], name: string | null, thumbnailUrl: string | null }>}
  */
-export async function parseYouTubeRSSFeed(rssString, channelId) {
-  // doesn't need to be asynchronous, but doing it allows us to do the relatively slow DOM querying in parallel
-  try {
-    const xmlDom = new DOMParser().parseFromString(rssString, 'application/xml')
-    const channelName = xmlDom.querySelector('author > name').textContent
-    const entries = xmlDom.querySelectorAll('entry')
+export async function fetchBilibiliChannelFeed(channel) {
+  const { videos } = await getBilibiliChannelVideos(channel.id, { order: 'pubdate' })
 
-    const promises = []
+  const normalizedVideos = videos.map((v) => ({
+    ...v,
+    author: v.author || channel.name || '',
+    authorId: String(v.authorId || channel.id),
+    videoThumbnails: Array.isArray(v.videoThumbnails) && v.videoThumbnails.length > 0
+      ? v.videoThumbnails.map((t) => ({ ...t, url: fixUrl(t.url) }))
+      : [],
+  }))
 
-    for (const entry of entries) {
-      promises.push(parseRSSEntry(entry, channelId, channelName))
-    }
+  const latestAuthor = normalizedVideos.find((v) => v.author)?.author || null
+  const latestThumb = normalizedVideos.find((v) => v.authorThumbnail)?.authorThumbnail || null
 
-    return {
-      name: channelName,
-      videos: await Promise.all(promises)
-    }
-  } catch {
-    return {
-      videos: []
-    }
+  return {
+    videos: normalizedVideos,
+    name: latestAuthor,
+    thumbnailUrl: latestThumb ? fixUrl(latestThumb) : null,
   }
 }
 
 /**
- * @param {Element} entry
- * @param {string} channelId
- * @param {string} channelName
+ * Fetch latest videos for all subscribed Bilibili UP主 channels with polite throttling
+ * (`CHUNK_SIZE = 3`, `CHUNK_DELAY_MS = 400`), updating `subscription-cache.db` (preserving `videoThumbnails`).
+ * @param {Array<{ id: string, name?: string, thumbnail?: string }>} channels
+ * @param {{
+ *   onProgress?: (completed: number, total: number) => void,
+ *   onChannelResult?: (channel: any, result: { videos: any[], name: string | null, thumbnailUrl: string | null }) => void,
+ *   onChannelError?: (channel: any, error: Error) => void,
+ *   updateCache?: boolean
+ * }} [options]
+ * @returns {Promise<{ videos: any[], subscriptionUpdates: any[], errorChannels: any[] }>}
  */
-async function parseRSSEntry(entry, channelId, channelName) {
-  // doesn't need to be asynchronous, but doing it allows us to do the relatively slow DOM querying in parallel
+export async function fetchBilibiliSubscriptionsVideos(
+  channels,
+  { onProgress, onChannelResult, onChannelError, updateCache = true } = {}
+) {
+  if (!Array.isArray(channels) || channels.length === 0) {
+    return { videos: [], subscriptionUpdates: [], errorChannels: [] }
+  }
 
-  const rawViewCount = entry.getElementsByTagName('media:statistics')[0]?.getAttribute('views')
+  const allVideos = []
+  const subscriptionUpdates = []
+  const errorChannels = []
+  let completed = 0
 
-  let viewCount = null
+  const processChannel = async (channel) => {
+    try {
+      const result = await fetchBilibiliChannelFeed(channel)
 
-  if (rawViewCount) {
-    const parsedViewCount = parseInt(rawViewCount)
+      if (updateCache) {
+        await store.dispatch('updateSubscriptionVideosCacheByChannel', {
+          channelId: channel.id,
+          videos: result.videos,
+        })
+      }
 
-    if (!isNaN(parsedViewCount)) {
-      viewCount = parsedViewCount
+      if (result.name || result.thumbnailUrl) {
+        subscriptionUpdates.push({
+          channelId: channel.id,
+          channelName: result.name,
+          channelThumbnailUrl: result.thumbnailUrl,
+        })
+      }
+
+      if (typeof onChannelResult === 'function') {
+        onChannelResult(channel, result)
+      }
+
+      return result.videos
+    } catch (error) {
+      console.error(`Failed to fetch Bilibili subscription feed for mid=${channel.id}:`, error)
+      errorChannels.push(channel)
+      if (typeof onChannelError === 'function') {
+        onChannelError(channel, error)
+      }
+      return []
+    } finally {
+      completed++
+      if (typeof onProgress === 'function') {
+        onProgress(completed, channels.length)
+      }
     }
   }
 
+  for (let i = 0; i < channels.length; i += CHUNK_SIZE) {
+    if (i > 0) {
+      await new Promise((resolve) => setTimeout(resolve, CHUNK_DELAY_MS))
+    }
+
+    const chunk = channels.slice(i, i + CHUNK_SIZE)
+    const chunkResults = await Promise.all(chunk.map(processChannel))
+    allVideos.push(...chunkResults.flat())
+  }
+
   return {
-    authorId: channelId,
-    author: channelName,
-    // querySelector doesn't support xml namespaces so we have to use getElementsByTagName here
-    videoId: entry.getElementsByTagName('yt:videoId')[0].textContent,
-    title: entry.querySelector('title').textContent,
-    published: Date.parse(entry.querySelector('published').textContent),
-    viewCount,
-    type: 'video',
-    lengthSeconds: '0:00',
-    isRSS: true
+    videos: updateVideoListAfterProcessing(allVideos),
+    subscriptionUpdates,
+    errorChannels,
   }
 }

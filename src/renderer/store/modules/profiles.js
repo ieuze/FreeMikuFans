@@ -1,5 +1,6 @@
 import { MAIN_PROFILE_ID } from '../../../constants'
 import { DBProfileHandlers } from '../../../datastores/handlers/index'
+import { fixUrl } from '../../helpers/api/bilibili'
 import { calculateColorLuminance, getRandomColor } from '../../helpers/colors'
 import { deepCopy } from '../../helpers/utils'
 
@@ -136,13 +137,9 @@ const actions = {
         }
 
         if (channelThumbnailUrl) {
-          const thumbnail = channelThumbnailUrl
-            // change thumbnail size if different
-            .replace(/=s\d*/, '=s176')
-            // If this is an Invidious URL, convert it to a YouTube one
-            .replace(/^https?:\/\/[^/]+\/ggpht/, 'https://yt3.googleusercontent.com')
+          const thumbnail = fixUrl(channelThumbnailUrl)
 
-          if (channel.thumbnail !== thumbnail) {
+          if (thumbnail && channel.thumbnail !== thumbnail) {
             if (!profileUpdated) {
               const index = currentProfile.subscriptions.indexOf(channel)
 
@@ -163,12 +160,7 @@ const actions = {
   },
 
   async updateSubscriptionDetails({ dispatch, state }, { channelThumbnailUrl, channelName, channelId }) {
-    const thumbnail = channelThumbnailUrl
-      // change thumbnail size if different
-      ?.replace(/=s\d*/, '=s176')
-      // If this is an Invidious URL, convert it to a YouTube one
-      .replace(/^https?:\/\/[^/]+\/ggpht/, 'https://yt3.googleusercontent.com') ??
-      null
+    const thumbnail = channelThumbnailUrl ? fixUrl(channelThumbnailUrl) : null
     const profileList = state.profileList
 
     for (const profile of profileList) {
@@ -224,9 +216,8 @@ const actions = {
   },
 
   async addChannelToProfiles({ commit }, { channel, profileIds }) {
-    // If this is an Invidious URL, convert it to a YouTube one
-    if (!channel.thumbnail.startsWith('https://yt3.googleusercontent.com/')) {
-      channel.thumbnail = channel.thumbnail.replace(/^https?:\/\/[^/]+\/ggpht/, 'https://yt3.googleusercontent.com')
+    if (channel.thumbnail) {
+      channel.thumbnail = fixUrl(channel.thumbnail)
     }
 
     try {
