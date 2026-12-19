@@ -1,4 +1,10 @@
 import { decodeDmSegMobileReply, parseDanmakuXml } from './danmakuDecoder.js'
+import {
+  isLiveStreamUrl,
+  isMcdnHost,
+  isPcdnHost,
+  unwrapSzbdydUrl,
+} from '../cdnAccelerator/rewrite.js'
 
 const BILI_API = 'https://api.bilibili.com'
 const BILI_APP = 'https://app.bilibili.com'
@@ -1341,27 +1347,13 @@ function normalizeCdnHost(hostOrUrl) {
 
 function isDemotedCdnUrl(url) {
   if (!url || typeof url !== 'string') return false
-  const lower = url.toLowerCase()
-  const host = normalizeCdnHost(lower)
-  return (
-    lower.includes('mcdn.bilivideo') ||
-    lower.includes('mountaintoys') ||
-    lower.includes('os=mcdn') ||
-    lower.includes('szbdyd.com') ||
-    lower.includes('pcdn') ||
-    /^xy[^.]*\.bilivideo\./i.test(host)
-  )
+  if (isLiveStreamUrl(url)) return false
+  return isPcdnHost(url) || isMcdnHost(url)
 }
 
 function getInitialCdnPrior(hostname) {
   if (!hostname) return 60
-  if (
-    hostname.includes('mcdn.bilivideo') ||
-    hostname.includes('mountaintoys') ||
-    hostname.includes('szbdyd.com') ||
-    hostname.includes('pcdn') ||
-    /^xy[^.]*\.bilivideo\./i.test(hostname)
-  ) {
+  if (isPcdnHost(hostname, { portHeuristic: false }) || isMcdnHost(hostname)) {
     return 10
   }
   // Akamai overseas mirror: empirically ~20-50ms TTFB, 14-29 MB/s
@@ -1491,7 +1483,10 @@ export function recordBiliCdnSample(hostname, { ttfbMs, bytesPerSec, failed = fa
 
 /**
  * Deduplicate and rank candidate Bilibili media stream URLs by live `cdnHostStats` score & initial priors.
- * Demotes (never drops!) M-CDN & PCDN (`mcdn.bilivideo`, `mountaintoys`, `os=mcdn`, `szbdyd.com`, `xy*.bilivideo`, `pcdn`) to the end.
+ * - Unwraps `*.szbdyd.com` `xy_usource` URLs (when non-live) so clean upstream UPOS hosts are promoted.
+ * - Demotes (never drops!) M-CDN & PCDN (`mcdn.bilivideo`, `mountaintoys`, `nexusedgeio`, `ahdohpiechei`,
+ *   `mirror14b`, `upos-*302*`, bare IPv4, non-default ports, `os=mcdn`, `szbdyd.com`, `xy*.bilivideo`, `pcdn`)
+ *   behind clean issued backups.
  * @param {string[]} urls
  * @returns {string[]}
  */
@@ -1500,12 +1495,23 @@ export function rankBiliCdnUrls(urls) {
 
   const deduped = []
   const seen = new Set()
+  const pushUnique = (u) => {
+    if (u && !seen.has(u)) {
+      seen.add(u)
+      deduped.push(u)
+    }
+  }
+
   for (const raw of urls) {
     const normalized = fixUrl(raw)
-    if (normalized && !seen.has(normalized)) {
-      seen.add(normalized)
-      deduped.push(normalized)
+    if (!normalized) continue
+    if (!isLiveStreamUrl(normalized)) {
+      const unwrapped = unwrapSzbdydUrl(normalized)
+      if (unwrapped && !isDemotedCdnUrl(unwrapped)) {
+        pushUnique(unwrapped)
+      }
     }
+    pushUnique(normalized)
   }
 
   if (deduped.length <= 1) return deduped

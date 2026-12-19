@@ -58,6 +58,10 @@
   user-select: text;
 }
 
+.statsCdnLine {
+  color: #80d8ff;
+}
+
 .valueChangePopup {
   position: absolute;
   top: 70px;

@@ -1,0 +1,154 @@
+.framegenDescription {
+  margin-block-end: 12px;
+  text-align: center;
+}
+
+.gpuCapabilityBanner {
+  align-items: center;
+  background-color: var(--secondary-card-bg-color);
+  border-inline-start: 4px solid var(--secondary-text-color);
+  border-radius: 8px;
+  display: flex;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 10px;
+  margin-block: 8px 14px;
+  padding-block: 10px;
+  padding-inline: 14px;
+}
+
+.gpuCapabilityBanner.readyF16 {
+  border-inline-start-color: #00c853;
+}
+
+.gpuCapabilityBanner.readyF32 {
+  border-inline-start-color: #ffab00;
+}
+
+.gpuCapabilityBanner.unavailable {
+  border-inline-start-color: #d84315;
+}
+
+.subSection {
+  border-block-start: 1px solid var(--side-nav-hover-color);
+  margin-block-start: 18px;
+  padding-block-start: 14px;
+}
+
+.mutedHint {
+  color: var(--secondary-text-color);
+  font-size: 13px;
+  margin-block: 4px 10px;
+}
+
+.engineManagerCard {
+  background-color: var(--secondary-card-bg-color);
+  border-radius: 10px;
+  margin-block-start: 12px;
+  padding-block: 14px;
+  padding-inline: 16px;
+}
+
+.engineManagerHeader {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  margin-block-end: 8px;
+}
+
+.engineManagerTitle {
+  align-items: center;
+  display: flex;
+  font-size: 15px;
+  font-weight: 600;
+  gap: 8px;
+}
+
+.engineStatusBadge {
+  background-color: var(--card-bg-color);
+  border-radius: 999px;
+  color: var(--secondary-text-color);
+  font-size: 12px;
+  font-weight: 600;
+  padding-block: 3px;
+  padding-inline: 10px;
+}
+
+.engineStatusBadge.installed {
+  background-color: #00c853;
+  color: #fff;
+}
+
+.engineStatusBadge.notInstalled {
+  background-color: var(--side-nav-hover-color);
+  color: var(--primary-text-color);
+}
+
+.engineMeta {
+  color: var(--secondary-text-color);
+  font-size: 13px;
+  margin-block: 0 10px;
+}
+
+.updateNoticeBanner {
+  align-items: center;
+  background-color: var(--card-bg-color);
+  border-inline-start: 3px solid var(--accent-color);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 10px;
+  justify-content: space-between;
+  margin-block: 8px 10px;
+  padding-block: 8px;
+  padding-inline: 12px;
+}
+
+.engineProgressWrapper {
+  margin-block: 10px;
+}
+
+.engineProgressHeader {
+  display: flex;
+  font-size: 12px;
+  justify-content: space-between;
+  margin-block-end: 4px;
+}
+
+.engineProgressTrack {
+  background-color: var(--card-bg-color);
+  border-radius: 999px;
+  block-size: 8px;
+  inline-size: 100%;
+  overflow: hidden;
+}
+
+.engineProgressFill {
+  background-color: var(--accent-color);
+  block-size: 100%;
+  transition: inline-size 0.2s ease;
+}
+
+.mirrorUrlInput {
+  flex: 1 1 320px;
+}
+
+.engineActionsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 10px;
+}
+
+.licenseNotice {
+  align-items: flex-start;
+  color: var(--secondary-text-color);
+  display: flex;
+  font-size: 12px;
+  gap: 8px;
+  line-height: 1.45;
+  margin-block: 12px 0;
+}

@@ -5,6 +5,7 @@ const { VueLoaderPlugin } = require('vue-loader')
 const MiniCssExtractPlugin = require('mini-css-extract-plugin')
 const MinimizerPlugin = require('minimizer-webpack-plugin')
 const ProcessLocalesPlugin = require('./ProcessLocalesPlugin')
+const { getExtensionCopyPatterns } = require('./extensionAssets.mjs')
 const {
   SHAKA_LOCALE_MAPPINGS,
   SHAKA_LOCALES_PREBUNDLED,
@@ -13,32 +14,8 @@ const {
 
 const isDevMode = process.env.NODE_ENV === 'development'
 
-const ORT_RUNTIME_FILES = [
-  'ort.jspi.bundle.min.mjs',
-  'ort.webgpu.bundle.min.mjs',
-  'ort-wasm-simd-threaded.jspi.mjs',
-  'ort-wasm-simd-threaded.jspi.wasm',
-]
-
-function resolveOrtDistDir() {
-  const entryDir = path.dirname(require.resolve('onnxruntime-web'))
-  return path.basename(entryDir) === 'dist' ? entryDir : path.join(entryDir, 'dist')
-}
-
-function getOrtCopyPatterns() {
-  const ortDistDir = resolveOrtDistDir()
-  return [
-    {
-      context: ortDistDir,
-      from: ORT_RUNTIME_FILES,
-      to: 'static/ort',
-      info: { minimized: true }
-    }
-  ]
-}
-
 const rendererCopyPatterns = [
-  ...getOrtCopyPatterns(),
+  ...getExtensionCopyPatterns(),
   ...(isDevMode
     ? []
     : [
@@ -58,6 +35,7 @@ const processLocalesPlugin = new ProcessLocalesPlugin({
   compress: !isDevMode,
   hotReload: isDevMode,
   inputDir: path.join(__dirname, '../static/locales'),
+  overlayDir: path.join(__dirname, '../static/locales-extensions'),
   outputDir: 'static/locales',
 })
 

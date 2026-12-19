@@ -9,6 +9,28 @@ const brotliCompressAsync = promisify(brotliCompress)
 
 const PLUGIN_NAME = 'ProcessLocalesPlugin'
 
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function deepMergeLocale(base, overlay) {
+  if (!isPlainObject(overlay)) {
+    return base
+  }
+  const merged = isPlainObject(base) ? { ...base } : {}
+  for (const key of Object.keys(overlay)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      continue
+    }
+    const overlayValue = overlay[key]
+    const baseValue = merged[key]
+    merged[key] = isPlainObject(overlayValue) && isPlainObject(baseValue)
+      ? deepMergeLocale(baseValue, overlayValue)
+      : overlayValue
+  }
+  return merged
+}
+
 class ProcessLocalesPlugin {
   constructor(options = {}) {
     this.compress = !!options.compress
@@ -20,6 +42,9 @@ class ProcessLocalesPlugin {
       throw new Error('ProcessLocalesPlugin: the specified input directory does not exist.')
     }
     this.inputDir = options.inputDir
+    this.overlayDir = typeof options.overlayDir === 'string' && options.overlayDir.length > 0
+      ? options.overlayDir
+      : null
 
     if (typeof options.outputDir !== 'string') {
       throw new Error('ProcessLocalesPlugin: no output directory `outputDir` specified.')
@@ -81,8 +106,11 @@ class ProcessLocalesPlugin {
 
     compiler.hooks.afterCompile.tap(PLUGIN_NAME, (compilation) => {
       if (compiler.watching) {
-        // watch locale files for changes
+        // watch locale files (and optional extension overlay directory) for changes
         compilation.fileDependencies.addAll(this.filePaths)
+        if (this.overlayDir && existsSync(this.overlayDir)) {
+          compilation.contextDependencies.add(this.overlayDir)
+        }
       }
     })
   }
@@ -97,14 +125,28 @@ class ProcessLocalesPlugin {
   async processLocale(locale, data, updatedLocales, compiler, compilation) {
     if (compiler.watching && compiler.fileTimestamps) {
       const filePath = join(this.inputDir, `${locale}.yaml`)
+      const overlayPath = this.overlayDir ? join(this.overlayDir, `${locale}.yaml`) : null
 
-      const timestamp = compiler.fileTimestamps.get(filePath)?.safeTime
+      const baseTimestamp = compiler.fileTimestamps.get(filePath)?.safeTime ?? 0
+      const overlayTimestamp = overlayPath ? (compiler.fileTimestamps.get(overlayPath)?.safeTime ?? 0) : 0
+      const latestTimestamp = Math.max(baseTimestamp, overlayTimestamp)
+      const previousTimestamp = this.previousTimestamps.get(locale) ?? this.startTime
 
-      if (timestamp && timestamp > (this.previousTimestamps.get(locale) ?? this.startTime)) {
-        this.previousTimestamps.set(locale, timestamp)
+      if (latestTimestamp > previousTimestamp || !this.cache.has(locale)) {
+        if (latestTimestamp > 0) {
+          this.previousTimestamps.set(locale, latestTimestamp)
+        }
 
         const contents = await readFile(filePath, 'utf-8')
         data = loadYaml(contents)
+
+        if (overlayPath && existsSync(overlayPath)) {
+          if (!this.filePaths.includes(overlayPath)) {
+            this.filePaths.push(overlayPath)
+          }
+          const overlayContents = await readFile(overlayPath, 'utf-8')
+          data = deepMergeLocale(data, loadYaml(overlayContents))
+        }
       } else {
         const { filename, source } = this.cache.get(locale)
         compilation.emitAsset(filename, source, { minimized: true })
@@ -149,7 +191,17 @@ class ProcessLocalesPlugin {
       this.filePaths.push(filePath)
 
       const contents = readFileSync(filePath, 'utf-8')
-      const data = loadYaml(contents)
+      let data = loadYaml(contents)
+
+      if (this.overlayDir) {
+        const overlayPath = join(this.overlayDir, `${locale}.yaml`)
+        if (existsSync(overlayPath)) {
+          this.filePaths.push(overlayPath)
+          const overlayContents = readFileSync(overlayPath, 'utf-8')
+          data = deepMergeLocale(data, loadYaml(overlayContents))
+        }
+      }
+
       this.locales.set(locale, data)
 
       this.localeNames.push(data['Locale Name'] ?? locale)
@@ -175,13 +227,16 @@ class ProcessLocalesPlugin {
    * @param {object|string} data
    */
   removeEmptyValues(data) {
+    if (!isPlainObject(data)) {
+      return
+    }
     for (const key of Object.keys(data)) {
       const value = data[key]
-      if (typeof value === 'object') {
+      if (isPlainObject(value)) {
         this.removeEmptyValues(value)
       }
 
-      if (!value || (typeof value === 'object' && Object.keys(value).length === 0)) {
+      if (!value || (isPlainObject(value) && Object.keys(value).length === 0)) {
         delete data[key]
       }
     }

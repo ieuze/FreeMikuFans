@@ -37,8 +37,26 @@ const DEFAULT_BACKOFF_LEVELS_MS = [
 
 const LEGACY_DEAD_BSB_RE = /^https?:\/\/(?:www\.)?bsbsb\.top(?:\/.*)?$/i
 const HTTP_URL_RE = /^https?:\/\//i
+const PRIVATE_HOST_RE = /^(?:localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|\[::1\]|::1)/i
+
+export const BSB_MIRROR_NODES_STORAGE_KEY = 'fmf_bsb_mirror_nodes_v1'
+export const BSB_MIRROR_NODES_TTL_MS = 24 * 60 * 60 * 1000
+export const BSB_MIRROR_PRIMARY_ENDPOINT = 'https://bsb.prts.cc/api/mirror/nodes'
+export const BSB_MIRROR_FALLBACK_ENDPOINT = 'https://nkbe.top/bilisponsorblock/servers.v4.json'
+
+export const BSB_OTA_REGEX_STORAGE_KEY = 'fmf_bsb_ota_sponsor_regex_v1'
+export const BSB_OTA_REGEX_TTL_MS = 24 * 60 * 60 * 1000
+export const BSB_OTA_PRIMARY_ENDPOINT = 'https://bsb.prts.cc/api/ota'
+export const BSB_OTA_FALLBACK_ENDPOINT = 'https://raw.githubusercontent.com/HSSkyBoy/BiliFlashDrop/master/ota/sponsorRegex.json'
+
+const MIRROR_SYNC_TIMEOUT_MS = 8000
 
 let configuredBaseUrl = DEFAULT_BSB_URL
+/** @type {number | null} */
+let mirrorNodesSyncedAt = null
+let mirrorNodesSource = 'builtin'
+/** @type {Array<{ id: string, pattern: string, version: number, enabled: boolean, locales: Record<string, string>, regex: RegExp }> | null} */
+let compiledOtaSponsorRules = null
 
 /**
  * @typedef {
@@ -194,9 +212,9 @@ function raceWithAbort(promise, signal) {
  * }} [config]
  */
 export function createBsbServerRouter(config = {}) {
-  const fallbackNodes = Array.isArray(config.fallbackNodes) && config.fallbackNodes.length > 0
+  let fallbackNodes = Array.isArray(config.fallbackNodes) && config.fallbackNodes.length > 0
     ? config.fallbackNodes.map(normalizeBsbBaseUrl)
-    : BSB_FALLBACK_NODES
+    : [...BSB_FALLBACK_NODES]
   const hashTimeoutMs = Number(config.hashTimeoutMs) > 0 ? Number(config.hashTimeoutMs) : DEFAULT_HASH_TIMEOUT_MS
   const cacheTtlMs = Number(config.cacheTtlMs) > 0 ? Number(config.cacheTtlMs) : DEFAULT_CACHE_TTL_MS
   const backoffLevelsMs = Array.isArray(config.backoffLevelsMs) && config.backoffLevelsMs.length > 0
@@ -402,11 +420,34 @@ export function createBsbServerRouter(config = {}) {
     return snapshot
   }
 
+  function setDynamicFallbackNodes(urls) {
+    if (!Array.isArray(urls)) { return }
+    const next = []
+    const seen = new Set()
+    for (const raw of urls) {
+      const clean = normalizeBsbBaseUrl(raw)
+      if (clean && !seen.has(clean)) {
+        seen.add(clean)
+        next.push(clean)
+      }
+    }
+    if (next.length > 0) {
+      fallbackNodes = next
+    }
+  }
+
+  function getFallbackNodes() {
+    return fallbackNodes.slice()
+  }
+
   return {
     fetchHashBucket,
     clearCache,
     resetNodeStates,
-    getNodeStatesSnapshot
+    getNodeStatesSnapshot,
+    setDynamicFallbackNodes,
+    getFallbackNodes,
+    getOrderedNodes,
   }
 }
 
@@ -414,6 +455,501 @@ export const bsbRouter = createBsbServerRouter()
 
 export function clearBsbCache() {
   bsbRouter.clearCache()
+}
+
+/**
+ * Validate a strict HTTPS origin URL suitable for a BSB mirror node.
+ * Rejects non-HTTPS schemes, dead legacy `bsbsb.top`, and localhost/private IPs.
+ * @param {string | null | undefined} rawUrl
+ * @returns {string | null}
+ */
+function validateHttpsBsbOrigin(rawUrl) {
+  if (typeof rawUrl !== 'string') { return null }
+  const trimmed = rawUrl.trim()
+  if (!trimmed || isLegacyDeadBsbUrl(trimmed)) { return null }
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:') { return null }
+  if (!parsed.hostname || PRIVATE_HOST_RE.test(parsed.hostname)) { return null }
+  return parsed.origin
+}
+
+function readBsbStorageJson(key) {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') { return null }
+    const raw = globalThis.localStorage.getItem(key)
+    if (!raw) { return null }
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeBsbStorageJson(key, value) {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') { return }
+    globalThis.localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Ignore storage quota or non-browser errors
+  }
+}
+
+function parsePrimaryMirrorPayload(payload) {
+  const rawNodes = Array.isArray(payload?.nodes) ? payload.nodes : []
+  const primaries = []
+  const mirrors = []
+  const seen = new Set()
+
+  for (const node of rawNodes) {
+    if (!node || typeof node !== 'object') { continue }
+    if (node.online !== true || node.ready !== true) { continue }
+    const origin = validateHttpsBsbOrigin(node.url)
+    if (!origin || seen.has(origin)) { continue }
+    seen.add(origin)
+    if (node.type === 'primary') {
+      primaries.push(origin)
+    } else {
+      mirrors.push(origin)
+    }
+  }
+
+  return [...primaries, ...mirrors]
+}
+
+function parseFallbackServerListPayload(payload) {
+  const rawServers = Array.isArray(payload?.servers) ? payload.servers : []
+  const primaries = []
+  const mirrors = []
+  const seen = new Set()
+
+  for (const server of rawServers) {
+    if (!server || typeof server !== 'object') { continue }
+    const origin = validateHttpsBsbOrigin(server.url)
+    if (!origin || seen.has(origin)) { continue }
+    seen.add(origin)
+    if (server.role === 'primary') {
+      primaries.push(origin)
+    } else {
+      mirrors.push(origin)
+    }
+  }
+
+  return [...primaries, ...mirrors]
+}
+
+async function fetchJsonWithTimeout(url, { fetchImpl = globalThis.fetch, timeoutMs = MIRROR_SYNC_TIMEOUT_MS, signal } = {}) {
+  const controller = new AbortController()
+  const onAbort = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) {
+      throw signal.reason || new DOMException('Aborted', 'AbortError')
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
+    const text = await response.text()
+    let data = null
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+    return { ok: response.ok, status: response.status, data, text }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+// Hydrate dynamic fallback nodes from persisted localStorage on startup (0 network cost).
+;(function hydratePersistedMirrorNodes() {
+  const stored = readBsbStorageJson(BSB_MIRROR_NODES_STORAGE_KEY)
+  if (!stored || !Array.isArray(stored.nodes)) { return }
+  const valid = stored.nodes.map(validateHttpsBsbOrigin).filter(Boolean)
+  if (valid.length > 0) {
+    bsbRouter.setDynamicFallbackNodes(valid)
+    mirrorNodesSyncedAt = typeof stored.syncedAt === 'number' && Number.isFinite(stored.syncedAt)
+      ? stored.syncedAt
+      : null
+    mirrorNodesSource = typeof stored.source === 'string' && stored.source
+      ? stored.source
+      : 'cache'
+  }
+})()
+
+/**
+ * Fetch and validate live Re:BSB mirror nodes from `https://bsb.prts.cc/api/mirror/nodes`
+ * (falling back to `https://nkbe.top/bilisponsorblock/servers.v4.json`), cache for 24h in
+ * `localStorage` (`fmf_bsb_mirror_nodes_v1`), and update `bsbRouter` dynamically.
+ *
+ * @param {{
+ *   force?: boolean,
+ *   fetchImpl?: typeof fetch,
+ *   signal?: AbortSignal,
+ *   now?: () => number,
+ * }} [options]
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   fromCache: boolean,
+ *   source: string,
+ *   nodes: string[],
+ *   syncedAt: number | null,
+ *   count: number,
+ *   error?: string,
+ * }>}
+ */
+export async function refreshBsbMirrorNodes({
+  force = false,
+  fetchImpl = globalThis.fetch,
+  signal,
+  now = () => Date.now(),
+} = {}) {
+  const currentTime = now()
+
+  if (!force) {
+    const cached = readBsbStorageJson(BSB_MIRROR_NODES_STORAGE_KEY)
+    if (
+      cached &&
+      Array.isArray(cached.nodes) &&
+      typeof cached.syncedAt === 'number' &&
+      currentTime - cached.syncedAt >= 0 &&
+      currentTime - cached.syncedAt < BSB_MIRROR_NODES_TTL_MS
+    ) {
+      const validCached = cached.nodes.map(validateHttpsBsbOrigin).filter(Boolean)
+      if (validCached.length > 0) {
+        bsbRouter.setDynamicFallbackNodes(validCached)
+        mirrorNodesSyncedAt = cached.syncedAt
+        mirrorNodesSource = cached.source || 'cache'
+        return {
+          ok: true,
+          fromCache: true,
+          source: mirrorNodesSource,
+          nodes: validCached,
+          syncedAt: cached.syncedAt,
+          count: validCached.length,
+        }
+      }
+    }
+  }
+
+  let nodes = []
+  let source = ''
+  let lastError = ''
+
+  // 1. Primary live mirror registry (`online && ready`)
+  try {
+    const res = await fetchJsonWithTimeout(BSB_MIRROR_PRIMARY_ENDPOINT, { fetchImpl, signal })
+    if (res.ok && res.data) {
+      nodes = parsePrimaryMirrorPayload(res.data)
+      if (nodes.length > 0) {
+        source = BSB_MIRROR_PRIMARY_ENDPOINT
+      } else {
+        lastError = 'Primary mirror endpoint returned zero online+ready HTTPS nodes'
+      }
+    } else {
+      lastError = `Primary mirror endpoint HTTP ${res.status}`
+    }
+  } catch (err) {
+    lastError = err?.message || String(err)
+  }
+
+  // 2. Fallback mirror list (`servers.v4.json`)
+  if (nodes.length === 0) {
+    try {
+      const res = await fetchJsonWithTimeout(BSB_MIRROR_FALLBACK_ENDPOINT, { fetchImpl, signal })
+      if (res.ok && res.data) {
+        nodes = parseFallbackServerListPayload(res.data)
+        if (nodes.length > 0) {
+          source = BSB_MIRROR_FALLBACK_ENDPOINT
+        } else {
+          lastError = 'Fallback server list returned zero valid HTTPS nodes'
+        }
+      } else {
+        lastError = `Fallback server list HTTP ${res.status}`
+      }
+    } catch (err) {
+      lastError = err?.message || String(err)
+    }
+  }
+
+  if (nodes.length > 0) {
+    bsbRouter.setDynamicFallbackNodes(nodes)
+    mirrorNodesSyncedAt = currentTime
+    mirrorNodesSource = source
+    writeBsbStorageJson(BSB_MIRROR_NODES_STORAGE_KEY, {
+      nodes,
+      syncedAt: currentTime,
+      source,
+    })
+    return {
+      ok: true,
+      fromCache: false,
+      source,
+      nodes,
+      syncedAt: currentTime,
+      count: nodes.length,
+    }
+  }
+
+  const activeNodes = bsbRouter.getOrderedNodes(configuredBaseUrl)
+  return {
+    ok: false,
+    fromCache: false,
+    source: mirrorNodesSource,
+    nodes: activeNodes,
+    syncedAt: mirrorNodesSyncedAt,
+    count: activeNodes.length,
+    error: lastError || 'Failed to sync BSB mirror nodes',
+  }
+}
+
+/**
+ * Return current active BSB router status for the Settings UI card.
+ * @returns {{
+ *   primaryUrl: string,
+ *   activeNodes: string[],
+ *   syncedAt: number | null,
+ *   count: number,
+ *   source: string,
+ *   nodeStates: Record<string, { failCount: number, openUntil: number, lastError: string }>,
+ * }}
+ */
+export function getBsbRouterNodesStatus() {
+  const activeNodes = bsbRouter.getOrderedNodes(configuredBaseUrl)
+  return {
+    primaryUrl: getConfiguredBsbUrl(),
+    activeNodes,
+    syncedAt: mirrorNodesSyncedAt,
+    count: activeNodes.length,
+    source: mirrorNodesSource,
+    nodeStates: bsbRouter.getNodeStatesSnapshot(),
+  }
+}
+
+function sanitizeOtaSponsorRules(rawRules) {
+  if (!Array.isArray(rawRules)) { return [] }
+  const out = []
+  const seenIds = new Set()
+  for (const item of rawRules) {
+    if (!item || typeof item !== 'object') { continue }
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    const pattern = typeof item.pattern === 'string' ? item.pattern : ''
+    if (!id || !pattern || seenIds.has(id)) { continue }
+    // Validate regex compiles safely before accepting
+    try {
+      // eslint-disable-next-line no-new
+      new RegExp(pattern, 'i')
+    } catch {
+      continue
+    }
+    seenIds.add(id)
+    out.push({
+      id,
+      pattern,
+      enabled: item.enabled !== false,
+      version: Number.isFinite(Number(item.version)) ? Number(item.version) : 1,
+      locales: item.locales && typeof item.locales === 'object' ? { ...item.locales } : {},
+    })
+  }
+  return out
+}
+
+function mergeVersionMonotoneRules(existingRules, incomingRules) {
+  if (!Array.isArray(existingRules) || existingRules.length === 0) {
+    return incomingRules
+  }
+  const existingById = new Map(existingRules.map(r => [r.id, r]))
+  const incomingMaxVer = incomingRules.reduce((max, r) => Math.max(max, r.version || 0), 0)
+  const existingMaxVer = existingRules.reduce((max, r) => Math.max(max, r.version || 0), 0)
+  if (incomingMaxVer > existingMaxVer) {
+    return incomingRules
+  }
+  const merged = []
+  for (const inc of incomingRules) {
+    const prev = existingById.get(inc.id)
+    merged.push(prev && prev.version > inc.version ? prev : inc)
+  }
+  return merged
+}
+
+function compileOtaRules(rules) {
+  const compiled = []
+  for (const rule of rules || []) {
+    if (!rule || rule.enabled === false || !rule.pattern) { continue }
+    try {
+      compiled.push({
+        ...rule,
+        regex: new RegExp(rule.pattern, 'i'),
+      })
+    } catch {
+      // Skip invalid pattern
+    }
+  }
+  return compiled
+}
+
+/**
+ * Sync BiliFlashDrop OTA commercial sponsor regex rules for comment/goods checks.
+ * - Explicitly ignores `503` / `ota_disabled` on `/api/ota` WITHOUT tripping `bsbRouter` node backoff.
+ * - Falls back to `https://raw.githubusercontent.com/HSSkyBoy/BiliFlashDrop/master/ota/sponsorRegex.json`.
+ * - Persists in `localStorage` (`fmf_bsb_ota_sponsor_regex_v1`) with a 24h TTL.
+ *
+ * @param {{
+ *   force?: boolean,
+ *   fetchImpl?: typeof fetch,
+ *   signal?: AbortSignal,
+ *   now?: () => number,
+ * }} [options]
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   fromCache: boolean,
+ *   source: string,
+ *   syncedAt: number | null,
+ *   rules: Array<{ id: string, pattern: string, enabled: boolean, version: number, locales: Record<string, string> }>,
+ *   count: number,
+ *   error?: string,
+ * }>}
+ */
+export async function syncBsbOtaSponsorRegex({
+  force = false,
+  fetchImpl = globalThis.fetch,
+  signal,
+  now = () => Date.now(),
+} = {}) {
+  const currentTime = now()
+  const cached = readBsbStorageJson(BSB_OTA_REGEX_STORAGE_KEY)
+  const cachedRules = sanitizeOtaSponsorRules(cached?.rules)
+
+  if (
+    !force &&
+    cached &&
+    cachedRules.length > 0 &&
+    typeof cached.syncedAt === 'number' &&
+    currentTime - cached.syncedAt >= 0 &&
+    currentTime - cached.syncedAt < BSB_OTA_REGEX_TTL_MS
+  ) {
+    compiledOtaSponsorRules = compileOtaRules(cachedRules)
+    return {
+      ok: true,
+      fromCache: true,
+      source: cached.source || 'cache',
+      syncedAt: cached.syncedAt,
+      rules: cachedRules,
+      count: cachedRules.length,
+    }
+  }
+
+  let incomingRules = []
+  let source = ''
+  let lastError = ''
+
+  // 1. Optional primary OTA endpoint (silently skip 503 ota_disabled without touching bsbRouter backoff!)
+  try {
+    const primaryOtaUrl = `${getConfiguredBsbUrl()}/api/ota`
+    const res = await fetchJsonWithTimeout(primaryOtaUrl, { fetchImpl, signal })
+    const isOtaDisabled = res.status === 503 || res.data?.error === 'ota_disabled'
+    if (res.ok && res.data && !isOtaDisabled) {
+      const candidateList = res.data?.data?.rules || res.data?.sponsorRegex?.rules || res.data?.rules
+      incomingRules = sanitizeOtaSponsorRules(candidateList)
+      if (incomingRules.length > 0) {
+        source = primaryOtaUrl
+      }
+    }
+  } catch {
+    // Ignore primary OTA errors and proceed directly to GitHub raw fallback without backoff
+  }
+
+  // 2. GitHub raw fallback (`HSSkyBoy/BiliFlashDrop/master/ota/sponsorRegex.json`)
+  if (incomingRules.length === 0) {
+    try {
+      const res = await fetchJsonWithTimeout(BSB_OTA_FALLBACK_ENDPOINT, { fetchImpl, signal })
+      if (res.ok && res.data) {
+        const candidateList = res.data?.data?.rules || res.data?.rules
+        incomingRules = sanitizeOtaSponsorRules(candidateList)
+        if (incomingRules.length > 0) {
+          source = BSB_OTA_FALLBACK_ENDPOINT
+        } else {
+          lastError = 'OTA sponsorRegex fallback contained no valid rules'
+        }
+      } else {
+        lastError = `OTA sponsorRegex fallback HTTP ${res.status}`
+      }
+    } catch (err) {
+      lastError = err?.message || String(err)
+    }
+  }
+
+  if (incomingRules.length > 0) {
+    const merged = mergeVersionMonotoneRules(cachedRules, incomingRules)
+    compiledOtaSponsorRules = compileOtaRules(merged)
+    writeBsbStorageJson(BSB_OTA_REGEX_STORAGE_KEY, {
+      schemaVersion: 1,
+      syncedAt: currentTime,
+      source,
+      rules: merged,
+    })
+    return {
+      ok: true,
+      fromCache: false,
+      source,
+      syncedAt: currentTime,
+      rules: merged,
+      count: merged.length,
+    }
+  }
+
+  return {
+    ok: false,
+    fromCache: false,
+    source: cached?.source || 'none',
+    syncedAt: typeof cached?.syncedAt === 'number' ? cached.syncedAt : null,
+    rules: cachedRules,
+    count: cachedRules.length,
+    error: lastError || 'Failed to sync BSB OTA sponsor regex rules',
+  }
+}
+
+/**
+ * Synchronously retrieve cached OTA sponsor regex rules from memory or `localStorage`.
+ * @returns {Array<{ id: string, pattern: string, enabled: boolean, version: number, locales: Record<string, string>, regex: RegExp }>}
+ */
+export function getCachedBsbOtaSponsorRegex() {
+  if (compiledOtaSponsorRules) {
+    return compiledOtaSponsorRules
+  }
+  const cached = readBsbStorageJson(BSB_OTA_REGEX_STORAGE_KEY)
+  const rules = sanitizeOtaSponsorRules(cached?.rules)
+  compiledOtaSponsorRules = compileOtaRules(rules)
+  return compiledOtaSponsorRules
+}
+
+/**
+ * Check whether a comment or description string matches any enabled cached OTA sponsor regex rule.
+ * @param {string | null | undefined} text
+ * @returns {{ matched: boolean, ruleId: string | null }}
+ */
+export function matchesBsbOtaSponsorRegex(text) {
+  if (typeof text !== 'string' || !text.trim()) {
+    return { matched: false, ruleId: null }
+  }
+  const rules = getCachedBsbOtaSponsorRegex()
+  for (const rule of rules) {
+    if (rule.regex.test(text)) {
+      return { matched: true, ruleId: rule.id }
+    }
+  }
+  return { matched: false, ruleId: null }
 }
 
 /**

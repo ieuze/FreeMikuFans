@@ -174,6 +174,8 @@ import DataSettings from '../../components/DataSettings/DataSettings.vue'
 import DistractionSettings from '../../components/DistractionSettings/DistractionSettings.vue'
 import ProxySettings from '../../components/ProxySettings/ProxySettings.vue'
 import SponsorBlockSettings from '../../components/SponsorBlockSettings.vue'
+import CdnAcceleratorSettings from '../../components/CdnAcceleratorSettings/CdnAcceleratorSettings.vue'
+import FramegenSettings from '../../components/FramegenSettings/FramegenSettings.vue'
 import ParentalControlSettings from '../../components/ParentalControlSettings.vue'
 import ExperimentalSettings from '../../components/ExperimentalSettings/ExperimentalSettings.vue'
 import PasswordSettings from '../../components/PasswordSettings/PasswordSettings.vue'
@@ -184,6 +186,7 @@ import FtCard from '../../components/ft-card/ft-card.vue'
 import FtInput from '../../components/FtInput/FtInput.vue'
 import FtSettingsMenu from '../../components/FtSettingsMenu/FtSettingsMenu.vue'
 import { ctrlFHandler, debounce } from '../../helpers/utils'
+import { getExtensionSettingsSections } from '../../helpers/extensions/settingsRegistry.js'
 
 import store from '../../store/index'
 
@@ -285,6 +288,7 @@ const settingsComponentsData = computed(() => {
       icon: ['fas', 'shield'],
       component: SponsorBlockSettings
     },
+    ...getExtensionSettingsSections(t, { CdnAcceleratorSettings, FramegenSettings }),
     {
       type: 'password',
       title: t('Settings.Password Settings.Password Settings'),

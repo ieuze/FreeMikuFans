@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-19",
+  "upstreamBase": {
+    "id": "freetube",
+    "name": "FreeTube",
+    "repo": "FreeTubeApp/FreeTube",
+    "gitRemote": "upstream",
+    "branch": "development",
+    "trackingMode": "commit",
+    "pinnedCommit": "e7414013714b44027b49c88347e589ac0538a9fb",
+    "localMergeCommit": "56b30da3dd40f3de6bcb7e9eab63c1afa8fa341a",
+    "pinnedTag": "v0.26.1-beta",
+    "license": "AGPL-3.0-or-later",
+    "deletedUpstreamPaths": [
+      "src/renderer/helpers/api/local.js",
+      "src/renderer/helpers/api/invidious.js",
+      "src/renderer/helpers/player/SabrSchemePlugin.js",
+      "src/renderer/helpers/player/SabrManifestParser.js",
+      "src/main/poTokenGenerator.js",
+      "src/botGuardScript.js",
+      "src/renderer/components/FtCommunityPost/",
+      "src/renderer/components/FtCommunityPoll/",
+      "src/renderer/components/ChannelHome/",
+      "src/renderer/components/WatchVideoLiveChat/"
+    ]
+  },
+  "extensions": [
+    {
+      "id": "biliflashdrop",
+      "name": "BiliFlashDrop (Re:BilibiliSponsorBlock)",
+      "repo": "HSSkyBoy/BiliFlashDrop",
+      "branch": "master",
+      "trackingMode": "both",
+      "pinnedCommit": "4b9f7003da5f9d02aac4bf6660c55ff412ca413b",
+      "pinnedTag": "v0.19.6",
+      "pinnedAt": "2026-12-18",
+      "license": "GPL-3.0-only",
+      "upstreamWatchPaths": [
+        "src/config/",
+        "src/content/skipRules/",
+        "src/requests/serverRouter.ts",
+        "ota/sponsorRegex.json"
+      ],
+      "localTargets": [
+        "src/renderer/helpers/sponsorblock.js",
+        "src/renderer/helpers/sponsorRules.js",
+        "src/renderer/helpers/danmakuFlashDrop.js",
+        "src/renderer/components/SponsorBlockSettings.vue"
+      ],
+      "runtimeOta": {
+        "mirrorNodesUrl": "https://bsb.prts.cc/api/mirror/nodes",
+        "communityCatalogUrl": "https://nkbe.top/bilisponsorblock/servers.v4.json",
+        "otaConfigPath": "/api/ota",
+        "rulesFallbackUrl": "https://raw.githubusercontent.com/HSSkyBoy/BiliFlashDrop/master/ota/sponsorRegex.json",
+        "extensionVersionUrl": "https://nkbe.top/api/bilisponsorblock/update",
+        "ttlHours": 24
+      }
+    },
+    {
+      "id": "bsb-server-list",
+      "name": "BilibiliSponsorBlock Server List",
+      "repo": "BilibiliSponsorBlock/server_list",
+      "branch": "main",
+      "trackingMode": "commit",
+      "pinnedCommit": "8660ef3e96cbcb8104f2671e739430ca0f3832c9ef7f4f743f06e25f4d829774",
+      "pinnedTag": null,
+      "pinnedAt": "2026-12-18",
+      "license": "MIT",
+      "upstreamWatchPaths": [
+        "data/servers.json"
+      ],
+      "localTargets": [
+        "src/renderer/helpers/sponsorblock.js"
+      ],
+      "runtimeOta": {
+        "catalogUrl": "https://raw.githubusercontent.com/BilibiliSponsorBlock/server_list/main/data/servers.json"
+      }
+    },
+    {
+      "id": "sponsorskippernet",
+      "name": "SponsorSkipperNet",
+      "repo": "std-microblock/SponsorSkipperNet",
+      "branch": "main",
+      "trackingMode": "both",
+      "pinnedCommit": "262771f36deac8607a7dce245f5de8be8195ea88",
+      "pinnedTag": "v1.6.0",
+      "pinnedAt": "2026-12-18",
+      "license": "MIT",
+      "weightsLicense": "MIT",
+      "upstreamWatchPaths": [
+        "extension/",
+        "web/",
+        "src/"
+      ],
+      "localTargets": [
+        "src/main/sponsorSkipperModel.js",
+        "src/main/extensions/githubModelManager.js",
+        "src/renderer/helpers/sponsorskippernet/"
+      ],
+      "runtimeOta": {
+        "releasesLatestUrl": "https://api.github.com/repos/std-microblock/SponsorSkipperNet/releases/latest",
+        "assetPattern": "^sponsorskippernet-models-.*\\.zip$",
+        "checksumAsset": "SHA256SUMS.txt",
+        "supportedMajorVersion": 1,
+        "userDataSubdir": "models/sponsorskippernet"
+      }
+    },
+    {
+      "id": "bilibili-accelerator",
+      "name": "bilibili-accelerator",
+      "repo": "realzza/bilibili-accelerator",
+      "branch": "main",
+      "trackingMode": "both",
+      "pinnedCommit": "a74ec390c203560a16584aeecb8d081a10db7f59",
+      "pinnedTag": "v0.5.1",
+      "pinnedAt": "2026-12-19",
+      "license": "MIT",
+      "upstreamWatchPaths": [
+        "src/core/rewrite.js",
+        "src/core/routing.js",
+        "src/page/bili-accelerator.page.js"
+      ],
+      "localTargets": [
+        "src/main/extensions/cdnCatalogSync.js",
+        "src/renderer/helpers/cdnAccelerator/",
+        "src/renderer/components/CdnAcceleratorSettings/",
+        "src/renderer/components/FtCdnAcceleratorPanel/"
+      ],
+      "runtimeOta": {
+        "releasesLatestUrl": "https://api.github.com/repos/realzza/bilibili-accelerator/releases/latest",
+        "catalogSourcePath": "src/core/rewrite.js",
+        "ttlHours": 168
+      }
+    },
+    {
+      "id": "framegen",
+      "name": "Framegen",
+      "repo": "MONZikWasTaken/Framegen",
+      "branch": "main",
+      "trackingMode": "both",
+      "pinnedCommit": "ca53e1269ce506436ffb829a192bcd8ad53b6d2a",
+      "pinnedTag": "v2.6.3",
+      "pinnedAt": "2026-12-19",
+      "license": "MIT",
+      "engineCodeLicense": "Apache-2.0",
+      "weightsLicense": "CC-BY-NC-4.0",
+      "upstreamWatchPaths": [
+        "extension/src/",
+        "extension/rt/",
+        "extension/engine/adapters.js",
+        "extension/engine/flyhigh_web.js"
+      ],
+      "localTargets": [
+        "src/main/extensions/githubModelManager.js",
+        "src/renderer/helpers/framegen/",
+        "src/renderer/components/FtFramegenOverlay/",
+        "src/renderer/components/FramegenSettings/"
+      ],
+      "runtimeOta": {
+        "releasesLatestUrl": "https://api.github.com/repos/MONZikWasTaken/Framegen/releases/latest",
+        "assetPattern": "^framegen-chrome\\.zip$",
+        "supportedMajorVersion": 2,
+        "userDataSubdir": "models/framegen",
+        "onDemandOnlyReason": "Weights licensed CC BY-NC 4.0 (and TinySR non-commercial); downloaded on-demand to userData instead of bundling in AGPL-3.0 repo"
+      }
+    },
+    {
+      "id": "flyhigh-engine",
+      "name": "FlyHigh Engine",
+      "repo": "getflyhigh/flyhigh-engine",
+      "branch": "main",
+      "trackingMode": "both",
+      "pinnedCommit": "6281bd3ccea6a41360e487805ebda4bfbe666080",
+      "pinnedTag": "v0.24.0",
+      "pinnedAt": "2026-12-19",
+      "license": "Apache-2.0",
+      "weightsLicense": "CC-BY-NC-4.0",
+      "upstreamWatchPaths": [
+        "crates/",
+        "web/",
+        "js/"
+      ],
+      "localTargets": [
+        "src/renderer/helpers/framegen/"
+      ],
+      "runtimeOta": null
+    }
+  ]
+}

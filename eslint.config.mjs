@@ -18,6 +18,11 @@ import activeLocales from './static/locales/activeLocales.json' with { type: 'js
 
 import { defineConfig } from 'eslint/config';
 
+const localeDir = [
+  `./static/locales/{${activeLocales.join(',')}}.yaml`,
+  './static/locales-extensions/*.yaml',
+]
+
 export default defineConfig([
   {
     ignores: [
@@ -261,7 +266,7 @@ export default defineConfig([
 
     settings: {
       'vue-i18n': {
-        localeDir: `./static/locales/{${activeLocales.join(',')}}.yaml`,
+        localeDir,
         messageSyntaxVersion: '^11.0.0',
       },
     },
@@ -318,7 +323,7 @@ export default defineConfig([
           img: ['alt'],
         },
 
-        ignoreText: ['-', '•', '/', 'YouTube', 'Invidious', 'FreeTube', 'Bilibili', 'FreeMikuFans', 'SESSDATA', 'BSB', 'BV', 'BiliFlashDrop', 'SponsorSkipperNet', 'WebGPU', 'WASM', 'ONNX', 'AIGC', 'AI'],
+        ignoreText: ['-', '•', '/', 'YouTube', 'Invidious', 'FreeTube', 'Bilibili', 'FreeMikuFans', 'SESSDATA', 'BSB', 'BV', 'BiliFlashDrop', 'SponsorSkipperNet', 'WebGPU', 'WASM', 'ONNX', 'AIGC', 'AI', 'Framegen', 'FlyHigh', 'TinySR', 'UPOS', 'CDN', 'FPS', 'HDR', 'CC BY-NC 4.0', 'MIT', 'Apache-2.0'],
       }],
 
       'vue/no-unused-emit-declarations': 'error',
@@ -360,7 +365,7 @@ export default defineConfig([
 
     settings: {
       'vue-i18n': {
-        localeDir: `./static/locales/{${activeLocales.join(',')}}.yaml`,
+        localeDir,
         messageSyntaxVersion: '^11.0.0',
       },
     },
@@ -381,7 +386,7 @@ export default defineConfig([
 
     settings: {
       'vue-i18n': {
-        localeDir: `./static/locales/{${activeLocales.join(',')}}.yaml`,
+        localeDir,
         messageSyntaxVersion: '^11.0.0',
       },
     },
@@ -396,7 +401,7 @@ export default defineConfig([
 
     settings: {
       'vue-i18n': {
-        localeDir: `./static/locales/{${activeLocales.join(',')}}.yaml`,
+        localeDir,
         messageSyntaxVersion: '^11.0.0',
       },
     },

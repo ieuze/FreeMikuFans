@@ -1,5 +1,6 @@
 import { ipcRenderer, webFrame } from 'electron/renderer'
 import { IpcChannels } from '../constants.js'
+import { extensionPreloadApi } from './extensions.js'
 
 /**
  * Linux fix for dynamically updating theme preference, this works on
@@ -112,69 +113,7 @@ export default {
     return ipcRenderer.invoke(IpcChannels.BILI_RESOLVE_REDIRECT, url)
   },
 
-  /**
-   * Returns current SponsorSkipperNet local model installation status.
-   * @returns {Promise<import('../main/sponsorSkipperModel').SsnModelStatus>}
-   */
-  ssnModelStatus: () => {
-    return ipcRenderer.invoke(IpcChannels.SSN_MODEL_STATUS)
-  },
-
-  /**
-   * Downloads, verifies, and extracts SponsorSkipperNet v1.6.0 model files into userData.
-   * @param {{ url?: string, sha256?: string }} [options]
-   * @returns {Promise<{ ok: boolean, status?: import('../main/sponsorSkipperModel').SsnModelStatus, error?: string }>}
-   */
-  ssnModelDownload: (options) => {
-    return ipcRenderer.invoke(IpcChannels.SSN_MODEL_DOWNLOAD, options)
-  },
-
-  /**
-   * Opens a file/folder picker to import local SponsorSkipperNet model files or a `.zip` archive.
-   * @param {{ mode?: 'auto' | 'zip' | 'folder' }} [options]
-   * @returns {Promise<{ ok: boolean, canceled?: boolean, status?: import('../main/sponsorSkipperModel').SsnModelStatus, error?: string }>}
-   */
-  ssnModelImport: (options) => {
-    return ipcRenderer.invoke(IpcChannels.SSN_MODEL_IMPORT, options)
-  },
-
-  /**
-   * Removes SponsorSkipperNet model files from userData.
-   * @returns {Promise<{ ok: boolean, status?: import('../main/sponsorSkipperModel').SsnModelStatus, error?: string }>}
-   */
-  ssnModelDelete: () => {
-    return ipcRenderer.invoke(IpcChannels.SSN_MODEL_DELETE)
-  },
-
-  /**
-   * Reads a whitelisted SponsorSkipperNet model file as a `Uint8Array`, or `null` if unavailable.
-   * @param {import('../main/sponsorSkipperModel').SsnModelFilename} filename
-   * @returns {Promise<Uint8Array | null>}
-   */
-  ssnModelReadFile: (filename) => {
-    return ipcRenderer.invoke(IpcChannels.SSN_MODEL_READ_FILE, filename)
-  },
-
-  /**
-   * Subscribes to SponsorSkipperNet model download/import progress updates.
-   * Returns an unsubscribe function.
-   * @param {(progress: import('../main/sponsorSkipperModel').SsnModelProgress) => void} callback
-   * @returns {() => void}
-   */
-  onSsnModelProgress: (callback) => {
-    if (typeof callback !== 'function') {
-      return () => {}
-    }
-
-    const listener = (_, progress) => {
-      callback(progress)
-    }
-
-    ipcRenderer.on(IpcChannels.SSN_MODEL_PROGRESS, listener)
-    return () => {
-      ipcRenderer.off(IpcChannels.SSN_MODEL_PROGRESS, listener)
-    }
-  },
+  ...extensionPreloadApi,
 
   chooseDefaultFolder: () => {
     ipcRenderer.send(IpcChannels.CHOOSE_DEFAULT_FOLDER)

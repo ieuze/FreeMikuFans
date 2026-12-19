@@ -139,6 +139,7 @@ const localizedShortcutNameToShortcutsMappings = computed(() => {
 
     [t('KeyboardShortcutPrompt.Captions'), ['CAPTIONS']],
     [t('KeyboardShortcutPrompt.Toggle Danmaku'), ['DANMAKU']],
+    [t('KeyboardShortcutPrompt.Toggle Framegen'), ['FRAMEGEN']],
     [t('KeyboardShortcutPrompt.Theatre Mode'), ['THEATRE_MODE']],
     [t('KeyboardShortcutPrompt.Fullscreen'), ['FULLSCREEN']],
     [t('KeyboardShortcutPrompt.Full Window'), ['FULLWINDOW']],

@@ -1,0 +1,131 @@
+.cdnDescription {
+  margin-block-end: 12px;
+  text-align: center;
+}
+
+.subSection {
+  border-block-start: 1px solid var(--side-nav-hover-color);
+  margin-block-start: 18px;
+  padding-block-start: 14px;
+}
+
+.subSectionTitle {
+  align-items: center;
+  display: flex;
+  font-size: 16px;
+  gap: 8px;
+  margin-block: 0 8px;
+}
+
+.mutedHint {
+  color: var(--secondary-text-color);
+  font-size: 13px;
+  margin-block: 4px 10px;
+}
+
+.customHostInput {
+  flex: 1 1 320px;
+}
+
+.catalogCard {
+  background-color: var(--secondary-card-bg-color);
+  border-radius: 10px;
+  margin-block-start: 12px;
+  padding-block: 14px;
+  padding-inline: 16px;
+}
+
+.catalogHeader {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  margin-block-end: 8px;
+}
+
+.catalogTitle {
+  align-items: center;
+  display: flex;
+  font-size: 15px;
+  font-weight: 600;
+  gap: 8px;
+}
+
+.catalogBadge {
+  background-color: var(--card-bg-color);
+  border-radius: 999px;
+  color: var(--secondary-text-color);
+  font-size: 12px;
+  font-weight: 600;
+  padding-block: 3px;
+  padding-inline: 10px;
+}
+
+.catalogBadge.synced {
+  background-color: var(--primary-color);
+  color: var(--text-with-main-color);
+}
+
+.catalogMeta {
+  color: var(--secondary-text-color);
+  font-size: 13px;
+  margin-block: 0 10px;
+}
+
+.actionsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 10px;
+}
+
+.learnedTableWrapper {
+  margin-block-start: 10px;
+  overflow-inline: auto;
+}
+
+.learnedTable {
+  border-collapse: collapse;
+  font-size: 13px;
+  inline-size: 100%;
+}
+
+.learnedTableHead {
+  border-block-end: 1px solid var(--side-nav-hover-color);
+  color: var(--secondary-text-color);
+  font-weight: 600;
+  padding-block: 6px;
+  padding-inline: 8px;
+  text-align: start;
+}
+
+.learnedTableCell {
+  border-block-end: 1px solid var(--side-nav-hover-color);
+  padding-block: 7px;
+  padding-inline: 8px;
+}
+
+.hostCell {
+  font-family: monospace;
+  word-break: break-all;
+}
+
+.statusPill {
+  border-radius: 999px;
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding-block: 2px;
+  padding-inline: 8px;
+}
+
+.statusPill.healthy {
+  background-color: #00c853;
+  color: #fff;
+}
+
+.statusPill.penalized {
+  background-color: #d84315;
+  color: #fff;
+}

@@ -23,10 +23,20 @@
       @ended="handleEnded"
       @canplay="handleCanPlay"
       @seeking="handleSeeking"
+      @seeked="handleSeeked"
+      @ratechange="handleVideoRateChange"
       @volumechange="updateVolume"
       @timeupdate="handleTimeupdate"
       @enterpictureinpicture="handleEnterPictureInPicture"
       @leavepictureinpicture="handleLeavePictureInPicture"
+    />
+    <FtFramegenOverlay
+      v-if="format !== 'audio'"
+      :video-element="video"
+      :enabled="framegenActive"
+      :playback-rate="effectivePlaybackRate"
+      :is-seeking="isVideoSeeking"
+      @status-change="handleFramegenStatusChange"
     />
     <FtDanmakuOverlay
       v-if="format !== 'audio'"
@@ -75,6 +85,12 @@
         <span>{{ t('Video.Player.Stats.Resolution', stats.resolution) }}</span>
         <br>
         <span>{{ t('Video.Player.Stats.Dropped Frames / Total Frames', stats.frames) }}</span>
+      </template>
+      <template v-if="cdnStatsDisplay.host">
+        <br>
+        <span class="statsCdnLine">{{ t('Video.Player.Stats.CDN Host', { host: cdnStatsDisplay.host, cache: cdnStatsDisplay.cache }) }}</span>
+        <br>
+        <span class="statsCdnLine">{{ t('Video.Player.Stats.CDN Speed', { speed: cdnStatsDisplay.speed, mode: cdnStatsDisplay.mode }) }}</span>
       </template>
     </div>
     <Transition name="fade">
@@ -243,6 +259,12 @@
         </div>
       </template>
     </div>
+    <FtCdnAcceleratorPanel
+      :visible="cdnPanelOpen"
+      :snapshot="cdnSnapshot"
+      @test-servers="handleCdnManualProbe"
+      @close="setCdnPanelOpen(false)"
+    />
   </div>
 </template>
 
@@ -255,9 +277,13 @@ import { useI18n } from 'vue-i18n'
 import store from '../../store/index.js'
 
 import FtDanmakuOverlay from '../FtDanmakuOverlay/FtDanmakuOverlay.vue'
+import FtFramegenOverlay from '../FtFramegenOverlay/FtFramegenOverlay.vue'
+import FtCdnAcceleratorPanel from '../FtCdnAcceleratorPanel/FtCdnAcceleratorPanel.vue'
 import { AudioTrackSelection } from './player-components/AudioTrackSelection.js'
 import { AutoplayToggle } from './player-components/AutoplayToggle.js'
+import { CdnAcceleratorButton } from './player-components/CdnAcceleratorButton.js'
 import { DanmakuToggle } from './player-components/DanmakuToggle.js'
+import { FramegenToggle } from './player-components/FramegenToggle.js'
 import { FullWindowButton } from './player-components/FullWindowButton.js'
 import { LegacyQualitySelection } from './player-components/LegacyQualitySelection.js'
 import { ScreenshotButton } from './player-components/ScreenshotButton.js'
@@ -300,6 +326,7 @@ import {
   extractFlashDropSegments
 } from '../../helpers/danmakuFlashDrop.js'
 import { scanVideoWithSponsorSkipperNet } from '../../helpers/sponsorskippernet/index.js'
+import { createCdnAcceleratorSession } from '../../helpers/cdnAccelerator/index.js'
 
 const props = defineProps({
   format: {
@@ -447,10 +474,22 @@ const RequestType = shaka.net.NetworkingEngine.RequestType
 
 const BILI_RANGE_PLUGIN_KEY = Symbol.for('freemikufans.shaka.biliRangePluginRegistered')
 const BILI_RANGE_ATTEMPTS_KEY = Symbol.for('freemikufans.shaka.biliRangeBugAttempts')
+const BILI_CDN_SESSIONS_KEY = Symbol.for('freemikufans.shaka.requestCdnSessions')
+const BILI_RACE_ABORTS_KEY = Symbol.for('freemikufans.shaka.raceAbortedAttempts')
 
 /** @type {WeakMap<object, number>} */
 const rangeBugReportedAttempts = (
   shaka.net.NetworkingEngine[BILI_RANGE_ATTEMPTS_KEY] ??= new WeakMap()
+)
+
+/** @type {WeakMap<object, any>} */
+const requestCdnSessions = (
+  shaka.net.NetworkingEngine[BILI_CDN_SESSIONS_KEY] ??= new WeakMap()
+)
+
+/** @type {WeakMap<object, number>} */
+const raceAbortedAttempts = (
+  shaka.net.NetworkingEngine[BILI_RACE_ABORTS_KEY] ??= new WeakMap()
 )
 
 /**
@@ -523,9 +562,28 @@ function biliRangeAwareHttpPlugin(uri, request, requestType, progressUpdated, he
   }
 
   let rangeBugDetected = false
+  let abortedByRace = false
+  let settled = false
+  let lastHeaders = null
   let innerOp = null
+  const startedAt = Date.now()
+  const cdnSession = requestCdnSessions.get(request) ?? null
+
+  const onStuckWinner = ({ winnerUrl } = {}) => {
+    if (settled || rangeBugDetected || abortedByRace || !winnerUrl || (request.attempt ?? 0) !== 0) {
+      return
+    }
+    abortedByRace = true
+    if (Array.isArray(request.uris) && request.uris.length > 0) {
+      const nextSlot = ((request.attempt ?? 0) + 1) % request.uris.length
+      request.uris[nextSlot] = winnerUrl
+    }
+    raceAbortedAttempts.set(request, request.attempt ?? 0)
+    innerOp?.abort()
+  }
 
   const wrappedHeadersReceived = (headers) => {
+    lastHeaders = headers
     const contentRange = getHeaderCaseInsensitive(headers, 'content-range')
     if (!contentRange) {
       const rawLength = getHeaderCaseInsensitive(headers, 'content-length')
@@ -539,27 +597,48 @@ function biliRangeAwareHttpPlugin(uri, request, requestType, progressUpdated, he
         if (host) {
           recordBiliCdnSample(host, { failed: true, rangeBug: true })
         }
+        cdnSession?.onFailure?.(uri, { rangeBug: true, status: 200 })
         rangeBugReportedAttempts.set(request, request.attempt)
         innerOp?.abort()
         return
       }
     }
 
+    cdnSession?.onHeaders?.(uri, headers)
+
     if (headersReceived) {
       headersReceived(headers)
     }
+  }
+
+  const wrappedProgressUpdated = (timeElapsedMs, bytesLoaded, numBytesRemaining) => {
+    if (progressUpdated) {
+      progressUpdated(timeElapsedMs, bytesLoaded, numBytesRemaining)
+    }
+    if (!cdnSession || settled || rangeBugDetected || abortedByRace) { return }
+
+    const totalBytes = bytesLoaded + Math.max(0, numBytesRemaining || 0) || expectedRangeBytes
+    cdnSession.onProgress?.(
+      uri,
+      bytesLoaded,
+      totalBytes,
+      Math.max(1, Date.now() - startedAt),
+      lastHeaders,
+      { attempt: request.attempt ?? 0, uris: request.uris, onStuckWinner }
+    )
   }
 
   innerOp = shaka.net.HttpFetchPlugin.parse(
     uri,
     request,
     requestType,
-    progressUpdated,
+    wrappedProgressUpdated,
     wrappedHeadersReceived,
     config
   )
 
   return innerOp.chain((response) => {
+    settled = true
     if (rangeBugDetected) {
       throw new shaka.util.Error(
         ErrorSeverity.RECOVERABLE,
@@ -569,8 +648,17 @@ function biliRangeAwareHttpPlugin(uri, request, requestType, progressUpdated, he
         200
       )
     }
+    if (abortedByRace) {
+      throw new shaka.util.Error(
+        ErrorSeverity.RECOVERABLE,
+        ErrorCategory.NETWORK,
+        ErrorCode.TIMEOUT,
+        uri
+      )
+    }
     return response
   }, (err) => {
+    settled = true
     if (rangeBugDetected) {
       throw new shaka.util.Error(
         ErrorSeverity.RECOVERABLE,
@@ -578,6 +666,14 @@ function biliRangeAwareHttpPlugin(uri, request, requestType, progressUpdated, he
         ErrorCode.BAD_HTTP_STATUS,
         uri,
         200
+      )
+    }
+    if (abortedByRace) {
+      throw new shaka.util.Error(
+        ErrorSeverity.RECOVERABLE,
+        ErrorCategory.NETWORK,
+        ErrorCode.TIMEOUT,
+        uri
       )
     }
     throw err
@@ -687,6 +783,156 @@ function toggleDanmaku() {
 function handleRequestDanmakuSegment(segmentIndex) {
   emit('request-danmaku-segment', segmentIndex)
 }
+
+// #region Framegen & CDN Accelerator
+
+const framegenSettingEnabled = computed(() => Boolean(store.getters.getFramegenEnabled))
+const framegenAutoStart = computed(() => Boolean(store.getters.getFramegenAutoStart))
+
+const framegenActive = ref(
+  Boolean(framegenSettingEnabled.value && framegenAutoStart.value && props.format !== 'audio')
+)
+const framegenOverlayState = ref(framegenActive.value ? 'preparing' : 'off')
+const isVideoSeeking = ref(false)
+const effectivePlaybackRate = ref(props.currentPlaybackRate || 1)
+
+watch(framegenSettingEnabled, (enabled) => {
+  if (!enabled) {
+    framegenActive.value = false
+    framegenOverlayState.value = 'off'
+    events.dispatchEvent(new CustomEvent('setFramegenState', { detail: { state: 'off' } }))
+  } else if (framegenAutoStart.value && props.format !== 'audio') {
+    framegenActive.value = true
+  }
+})
+
+async function toggleFramegen() {
+  if (props.format === 'audio') { return }
+
+  if (!framegenActive.value) {
+    if (process.env.IS_ELECTRON && typeof window.ftElectron?.framegenModelStatus === 'function') {
+      try {
+        const status = await window.ftElectron.framegenModelStatus()
+        if (!status?.installed) {
+          showToast(t('Video.Player.Framegen.Not Installed'))
+          events.dispatchEvent(new CustomEvent('setFramegenState', { detail: { state: 'off' } }))
+          return
+        }
+      } catch { }
+    }
+    framegenActive.value = true
+    framegenOverlayState.value = 'preparing'
+    showValueChange(t('Video.Player.Framegen.On'))
+    events.dispatchEvent(new CustomEvent('setFramegenState', { detail: { state: 'preparing' } }))
+  } else {
+    framegenActive.value = false
+    framegenOverlayState.value = 'off'
+    showValueChange(t('Video.Player.Framegen.Off'))
+    events.dispatchEvent(new CustomEvent('setFramegenState', { detail: { state: 'off' } }))
+  }
+}
+
+/**
+ * @param {{ state?: string, fps?: number, model?: string, reason?: string }} detail
+ */
+function handleFramegenStatusChange(detail) {
+  const state = detail?.state || 'off'
+  framegenOverlayState.value = state
+  if (state === 'not-installed') {
+    framegenActive.value = false
+    showToast(t('Video.Player.Framegen.Not Installed'))
+  } else if (state === 'unavailable') {
+    framegenActive.value = false
+    showToast(t('Video.Player.Framegen.Unavailable'))
+  }
+  events.dispatchEvent(new CustomEvent('setFramegenState', {
+    detail: { state, fps: detail?.fps, model: detail?.model }
+  }))
+}
+
+const cdnAccelEnabled = computed(() => store.getters.getCdnAccelEnabled ?? true)
+const cdnAccelMode = computed(() => store.getters.getCdnAccelMode || 'auto')
+const cdnAccelFixedHost = computed(() => store.getters.getCdnAccelFixedHost || '')
+const cdnAccelCustomHost = computed(() => store.getters.getCdnAccelCustomHost || '')
+const cdnAccelMcdnMode = computed(() => store.getters.getCdnAccelMcdnMode || 'proxy-all')
+const cdnAccelShowPlayerButton = computed(() => store.getters.getCdnAccelShowPlayerButton ?? true)
+const cdnAccelPreferOverseas = computed(() => store.getters.getCdnAccelPreferOverseas ?? true)
+
+const cdnPanelOpen = ref(false)
+const cdnSnapshot = shallowRef(null)
+/** @type {ReturnType<typeof createCdnAcceleratorSession> | null} */
+let activeCdnSession = null
+
+const cdnStatsDisplay = computed(() => {
+  const snap = cdnSnapshot.value
+  const host = snap?.activeHost || ''
+  if (!host) {
+    return { host: '', cache: '', speed: '', mode: '' }
+  }
+  const cacheRaw = String(snap.cacheStatus || '').toUpperCase()
+  const cache = cacheRaw === 'HIT'
+    ? t('Video.Player.CdnAccelerator.Cache Hit')
+    : cacheRaw === 'MISS'
+      ? t('Video.Player.CdnAccelerator.Cache Miss')
+      : t('Video.Player.CdnAccelerator.Cache Unknown')
+  const mbps = Number(snap.currentMbps ?? ((snap.currentBps || 0) / 1e6))
+  const speed = t('Video.Player.CdnAccelerator.Speed Unit Mbps', {
+    value: Number.isFinite(mbps) && mbps > 0 ? mbps.toFixed(1) : '0.0'
+  })
+  const mode = snap.mode === 'fixed'
+    ? t('Video.Player.CdnAccelerator.Mode Fixed')
+    : snap.mode === 'off'
+      ? t('Video.Player.CdnAccelerator.Mode Off')
+      : t('Video.Player.CdnAccelerator.Mode Auto')
+  return { host, cache, speed, mode }
+})
+
+/** @param {boolean} open */
+function setCdnPanelOpen(open) {
+  cdnPanelOpen.value = Boolean(open)
+  events.dispatchEvent(new CustomEvent('setCdnPanelOpen', { detail: cdnPanelOpen.value }))
+  events.dispatchEvent(new CustomEvent('setCdnPanelState', {
+    detail: {
+      open: cdnPanelOpen.value,
+      racing: Boolean(cdnSnapshot.value?.racing),
+      active: Boolean(cdnSnapshot.value?.activeHost)
+    }
+  }))
+}
+
+async function handleCdnManualProbe() {
+  if (!activeCdnSession) { return }
+  try {
+    await activeCdnSession.manualProbe()
+    cdnSnapshot.value = activeCdnSession.getSnapshot()
+    showToast(t('Video.Player.CdnAccelerator.Test Complete'))
+  } catch (err) {
+    console.warn('CDN Accelerator manual probe failed:', err)
+  }
+}
+
+function destroyCdnSession() {
+  if (activeCdnSession) {
+    activeCdnSession.destroy()
+    activeCdnSession = null
+  }
+}
+
+watch(
+  [cdnAccelEnabled, cdnAccelMode, cdnAccelFixedHost, cdnAccelCustomHost, cdnAccelMcdnMode, cdnAccelPreferOverseas],
+  () => {
+    activeCdnSession?.updateConfig({
+      enabled: cdnAccelEnabled.value,
+      mode: cdnAccelMode.value,
+      fixedHost: cdnAccelFixedHost.value,
+      customHost: cdnAccelCustomHost.value,
+      mcdnMode: cdnAccelMcdnMode.value,
+      preferOverseas: cdnAccelPreferOverseas.value
+    })
+  }
+)
+
+// #endregion Framegen & CDN Accelerator
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const autoplayVideos = computed(() => {
@@ -1733,17 +1979,62 @@ function setupBiliNetworkingFilters(playerInstance) {
   const networkingEngine = playerInstance.getNetworkingEngine()
   if (!networkingEngine) { return }
 
+  destroyCdnSession()
+  const cdnSession = createCdnAcceleratorSession({
+    enabled: cdnAccelEnabled.value,
+    mode: cdnAccelMode.value,
+    fixedHost: cdnAccelFixedHost.value,
+    customHost: cdnAccelCustomHost.value,
+    mcdnMode: cdnAccelMcdnMode.value,
+    preferOverseas: cdnAccelPreferOverseas.value,
+    getBufferAheadS: () => {
+      if (!player || !video.value) { return 0 }
+      const currentTime = video.value.currentTime || 0
+      const ranges = player.getBufferedInfo?.()?.video || player.getBufferedInfo?.()?.total || []
+      for (const range of ranges) {
+        if (currentTime >= range.start - 0.5 && currentTime <= range.end) {
+          return Math.max(0, range.end - currentTime)
+        }
+      }
+      return 0
+    },
+    getRequiredBps: () => {
+      if (!player) { return 0 }
+      const activeTrack = player.getVariantTracks?.().find((track) => track.active)
+      return activeTrack?.videoBandwidth || activeTrack?.bandwidth || 0
+    },
+    onUpdate: (snapshot) => {
+      cdnSnapshot.value = snapshot
+      events.dispatchEvent(new CustomEvent('setCdnPanelState', {
+        detail: {
+          open: cdnPanelOpen.value,
+          racing: Boolean(snapshot?.racing),
+          active: Boolean(snapshot?.activeHost)
+        }
+      }))
+    }
+  })
+  activeCdnSession = cdnSession
+  cdnSnapshot.value = cdnSession.getSnapshot()
+
   const rangeSegmentRequests = new WeakSet()
 
   networkingEngine.registerRequestFilter((type, request) => {
     if (type !== RequestType.SEGMENT) { return }
 
+    requestCdnSessions.set(request, cdnSession)
+
     // Only reorder on attempt 0 so retries iterate through backup mirrors instead of
     // re-selecting a freshly penalized host at index `attempt % uris.length`.
-    if (!request.attempt && Array.isArray(request.uris) && request.uris.length > 1) {
-      const ranked = rankBiliCdnUrls(request.uris)
-      if (Array.isArray(ranked) && ranked.length > 0) {
-        request.uris = ranked
+    if (!request.attempt && Array.isArray(request.uris) && request.uris.length > 0) {
+      const prepared = cdnSession.prepareRequestUris(request.uris, 0)
+      if (Array.isArray(prepared) && prepared.length > 0) {
+        request.uris = prepared
+      } else if (request.uris.length > 1) {
+        const ranked = rankBiliCdnUrls(request.uris)
+        if (Array.isArray(ranked) && ranked.length > 0) {
+          request.uris = ranked
+        }
       }
     }
 
@@ -1755,7 +2046,8 @@ function setupBiliNetworkingFilters(playerInstance) {
   networkingEngine.registerResponseFilter((type, response) => {
     if (type !== RequestType.SEGMENT) { return }
 
-    const host = extractHostname(response.uri || response.originalUri)
+    const responseUri = response.uri || response.originalUri
+    const host = extractHostname(responseUri)
     const origRequest = response.originalRequest
     const sentRange = Boolean(
       (origRequest && rangeSegmentRequests.has(origRequest)) ||
@@ -1766,6 +2058,7 @@ function setupBiliNetworkingFilters(playerInstance) {
       if (host) {
         recordBiliCdnSample(host, { failed: true, rangeBug: true })
       }
+      cdnSession.onFailure(responseUri, { rangeBug: true, status: 200 })
       throw new shaka.util.Error(
         ErrorSeverity.RECOVERABLE,
         ErrorCategory.NETWORK,
@@ -1776,6 +2069,7 @@ function setupBiliNetworkingFilters(playerInstance) {
     }
 
     if ((response.status === 206 || response.status === 200) && response.data?.byteLength > 0 && response.timeMs > 0) {
+      cdnSession.onComplete(responseUri, response.data.byteLength, response.timeMs, response.headers)
       if (host) {
         const ttfbMs = origRequest?.timeToFirstByte > 0 ? origRequest.timeToFirstByte : response.timeMs
         // Only compute throughput on substantial payloads (>= 128 KiB) so tiny RTT-bound
@@ -1800,6 +2094,17 @@ function setupBiliNetworkingFilters(playerInstance) {
     const attempt = req?.attempt ?? 0
     const failedUri = (Array.isArray(uris) && uris.length > 0 ? uris[attempt % uris.length] : '') ||
       (typeof event.error?.data?.[0] === 'string' ? event.error.data[0] : '')
+
+    if (req && raceAbortedAttempts.get(req) === req.attempt) {
+      cdnSession.onFailure(failedUri, { abortedByRace: true })
+      return
+    }
+
+    cdnSession.onFailure(failedUri, {
+      rangeBug: false,
+      abortedByRace: false,
+      status: event.error?.data?.[1]
+    })
 
     const host = extractHostname(failedUri)
     if (host) {
@@ -1838,6 +2143,8 @@ const uiConfig = computed(() => {
   if (onlyUseOverFlowMenu.value) {
     uiConfig.overflowMenuButtons = [
       'ft_danmaku_toggle',
+      'ft_framegen_toggle',
+      ...(cdnAccelShowPlayerButton.value ? ['ft_cdn_accelerator'] : []),
       'ft_autoplay_toggle',
       props.format === 'legacy' ? 'ft_legacy_quality' : 'quality',
       'playback_rate',
@@ -1856,6 +2163,8 @@ const uiConfig = computed(() => {
   } else {
     uiConfig.controlPanelElements.push(
       'ft_danmaku_toggle',
+      'ft_framegen_toggle',
+      ...(cdnAccelShowPlayerButton.value ? ['ft_cdn_accelerator'] : []),
       'ft_screenshot',
       'ft_autoplay_toggle',
       'overflow_menu',
@@ -1879,6 +2188,7 @@ const uiConfig = computed(() => {
 
   if (props.format === 'audio') {
     removeFromArrayIfExists(elementList, 'ft_danmaku_toggle')
+    removeFromArrayIfExists(elementList, 'ft_framegen_toggle')
     removeFromArrayIfExists(elementList, 'ft_screenshot')
     removeFromArrayIfExists(elementList, 'picture_in_picture')
   }
@@ -2175,8 +2485,19 @@ function handleCanPlay() {
 }
 
 function handleSeeking() {
+  isVideoSeeking.value = true
   if (!isProgrammaticSponsorSeek && video.value) {
     sponsorController.onSeeking(video.value.currentTime)
+  }
+}
+
+function handleSeeked() {
+  isVideoSeeking.value = false
+}
+
+function handleVideoRateChange() {
+  if (video.value) {
+    effectivePlaybackRate.value = video.value.playbackRate || 1
   }
 }
 
@@ -2677,6 +2998,42 @@ function registerDanmakuToggle() {
   shakaOverflowMenu.registerElement('ft_danmaku_toggle', danmakuToggleFactory)
 }
 
+function registerFramegenToggle() {
+  events.addEventListener('toggleFramegen', () => {
+    toggleFramegen()
+  })
+
+  /** @implements {shaka.extern.IUIElement.Factory} */
+  class FramegenToggleFactory {
+    create(rootElement, controls) {
+      return new FramegenToggle(framegenOverlayState.value, events, rootElement, controls)
+    }
+  }
+
+  const framegenToggleFactory = new FramegenToggleFactory()
+
+  shakaControls.registerElement('ft_framegen_toggle', framegenToggleFactory)
+  shakaOverflowMenu.registerElement('ft_framegen_toggle', framegenToggleFactory)
+}
+
+function registerCdnAcceleratorButton() {
+  events.addEventListener('toggleCdnPanel', (/** @type {CustomEvent} */ event) => {
+    setCdnPanelOpen(typeof event.detail === 'boolean' ? event.detail : !cdnPanelOpen.value)
+  })
+
+  /** @implements {shaka.extern.IUIElement.Factory} */
+  class CdnAcceleratorButtonFactory {
+    create(rootElement, controls) {
+      return new CdnAcceleratorButton(cdnPanelOpen.value, events, rootElement, controls)
+    }
+  }
+
+  const cdnAcceleratorButtonFactory = new CdnAcceleratorButtonFactory()
+
+  shakaControls.registerElement('ft_cdn_accelerator', cdnAcceleratorButtonFactory)
+  shakaOverflowMenu.registerElement('ft_cdn_accelerator', cdnAcceleratorButtonFactory)
+}
+
 function registerTheatreModeButton() {
   events.addEventListener('toggleTheatreMode', () => {
     emit('toggle-theatre-mode')
@@ -2842,6 +3199,12 @@ function cleanUpCustomPlayerControls() {
 
   shakaControls.registerElement('ft_danmaku_toggle', null)
   shakaOverflowMenu.registerElement('ft_danmaku_toggle', null)
+
+  shakaControls.registerElement('ft_framegen_toggle', null)
+  shakaOverflowMenu.registerElement('ft_framegen_toggle', null)
+
+  shakaControls.registerElement('ft_cdn_accelerator', null)
+  shakaOverflowMenu.registerElement('ft_cdn_accelerator', null)
 
   shakaControls.registerElement('ft_theatre_mode', null)
   shakaOverflowMenu.registerElement('ft_theatre_mode', null)
@@ -3275,6 +3638,13 @@ function keyboardShortcutHandler(event) {
       if (props.format !== 'audio') {
         event.preventDefault()
         toggleDanmaku()
+      }
+      blurTooltipButtons()
+      break
+    case KeyboardShortcuts.VIDEO_PLAYER.GENERAL.FRAMEGEN:
+      if (props.format !== 'audio') {
+        event.preventDefault()
+        toggleFramegen()
       }
       blurTooltipButtons()
       break
@@ -3807,6 +4177,8 @@ onMounted(async () => {
   registerAudioTrackSelection()
   registerAutoplayToggle()
   registerDanmakuToggle()
+  registerFramegenToggle()
+  registerCdnAcceleratorButton()
   registerTheatreModeButton()
   registerFullWindowButton()
   registerLegacyQualitySelection()
@@ -4115,6 +4487,7 @@ onBeforeUnmount(() => {
   }
 
   cleanUpCustomPlayerControls()
+  destroyCdnSession()
 
   stopPowerSaveBlocker()
   window.removeEventListener('beforeunload', stopPowerSaveBlocker)
@@ -4139,6 +4512,7 @@ onBeforeUnmount(() => {
 async function destroyPlayer() {
   ignoreErrors = true
   resetSponsorState()
+  destroyCdnSession()
 
   let uiState = { startNextVideoInFullscreen: false, startNextVideoInFullwindow: false, startNextVideoInPip: false }
 
