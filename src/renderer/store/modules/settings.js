@@ -4,6 +4,11 @@ import { MAIN_PROFILE_ID, SyncEvents } from '../../../constants'
 import { DBSettingHandlers } from '../../../datastores/handlers/index'
 import { setUserSessdata } from '../../helpers/api/bilibili'
 import { DEFAULT_BSB_URL, isLegacyDeadBsbUrl, setConfiguredBsbUrl } from '../../helpers/sponsorblock.js'
+import {
+  extensionNonTransferableSettings,
+  extensionSettingsSideEffects,
+  extensionSettingsState,
+} from '../../helpers/extensions/settingsRegistry.js'
 import { getSystemLocale, showToast } from '../../helpers/utils'
 
 /*
@@ -347,9 +352,13 @@ const state = {
   uiScale: 100,
   userPlaylistsSortBy: 'latest_played_first',
   userHistorySortBy: 'latest_played_first',
+
+  // Built-in extension settings (managed via helpers/extensions/settingsRegistry.js)
+  ...extensionSettingsState,
 }
 
 const sideEffectHandlers = {
+  ...extensionSettingsSideEffects,
   bilibiliSessdata: (_, value) => {
     setUserSessdata(value)
   },
@@ -476,6 +485,9 @@ export const NON_TRANSFERABLE_SETTINGS = new Set([
 
   // Sensitive account credentials (never export)
   'bilibiliSessdata',
+
+  // Non-transferable extension settings
+  ...extensionNonTransferableSettings,
 ])
 
 const customState = {

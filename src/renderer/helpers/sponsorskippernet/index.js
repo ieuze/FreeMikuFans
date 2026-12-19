@@ -14,7 +14,7 @@
 import { extractAudioSlices16k } from './audioExtractor.js'
 import { applyFullVideoGuardrail } from './sponsorDecoder.js'
 
-const MODEL_VERSION = 'v1.6.0'
+const DEFAULT_MODEL_VERSION = 'v1.6.0'
 const CACHE_DB_NAME = 'fmf-ssn-cache-v1'
 const CACHE_DB_VERSION = 1
 const CACHE_STORE_NAME = 'segments'
@@ -29,6 +29,7 @@ let cacheDbPromise = null
 let singletonWorker = null
 let workerInitPromise = null
 let workerActiveBackend = 'unknown'
+let loadedWorkerModelVersion = null
 let nextRequestId = 1
 let nextJobId = 1
 
@@ -36,16 +37,30 @@ const pendingInitRequests = new Map()
 const activeJobs = new Map()
 
 /**
- * Build deterministic IndexedDB cache key for a video/cid/threshold tuple.
+ * Normalize a model version tag for deterministic IndexedDB cache keying.
+ * @param {string | null | undefined} version
+ * @returns {string}
+ */
+function normalizeModelVersion(version) {
+  const cleaned = typeof version === 'string' ? version.trim() : ''
+  return cleaned || DEFAULT_MODEL_VERSION
+}
+
+/**
+ * Build deterministic IndexedDB cache key for a video/cid/modelVersion/threshold tuple.
+ * Keying by the live installed model version automatically invalidates old cached scans
+ * after an OTA model update.
  *
  * @param {string} videoId
  * @param {number | string | null | undefined} cid
+ * @param {string} modelVersion
  * @param {number} sponsorThreshold
  * @param {number} otherThreshold
  * @returns {string}
  */
-function buildCacheKey(videoId, cid, sponsorThreshold, otherThreshold) {
-  return `${videoId}:${cid || 0}:${MODEL_VERSION}:${sponsorThreshold}:${otherThreshold}`
+function buildCacheKey(videoId, cid, modelVersion, sponsorThreshold, otherThreshold) {
+  const version = normalizeModelVersion(modelVersion)
+  return `${videoId}:${cid || 0}:${version}:${sponsorThreshold}:${otherThreshold}`
 }
 
 /**
@@ -130,7 +145,7 @@ async function readCachedSegments(cacheKey) {
 /**
  * Persist completed scan results in `fmf-ssn-cache-v1`.
  *
- * @param {{ cacheKey: string, videoId: string, cid: number | string, backend: string, segments: any[] }} entry
+ * @param {{ cacheKey: string, videoId: string, cid: number | string, modelVersion?: string, backend: string, segments: any[] }} entry
  * @returns {Promise<void>}
  */
 async function writeCachedSegments(entry) {
@@ -145,7 +160,7 @@ async function writeCachedSegments(entry) {
         cacheKey: entry.cacheKey,
         videoId: entry.videoId,
         cid: entry.cid || 0,
-        version: MODEL_VERSION,
+        version: normalizeModelVersion(entry.modelVersion),
         backend: entry.backend || 'unknown',
         segments: entry.segments,
         updatedAt: Date.now(),
@@ -203,7 +218,8 @@ function toTransferableArrayBuffer(raw) {
 }
 
 /**
- * Terminate and reset the singleton worker (e.g., after model deletion or unrecoverable crash).
+ * Terminate and reset the singleton worker (e.g., after model update, deletion, or crash)
+ * so new model weights load cleanly on the next scan with no app restart required.
  */
 export function disposeSponsorSkipperWorker() {
   if (singletonWorker) {
@@ -221,6 +237,7 @@ export function disposeSponsorSkipperWorker() {
   singletonWorker = null
   workerInitPromise = null
   workerActiveBackend = 'unknown'
+  loadedWorkerModelVersion = null
 
   for (const pending of pendingInitRequests.values()) {
     pending.reject(new Error('SponsorSkipperNet worker disposed'))
@@ -231,6 +248,14 @@ export function disposeSponsorSkipperWorker() {
     job.onWorkerCrash?.(new Error('SponsorSkipperNet worker disposed'))
   }
   activeJobs.clear()
+}
+
+/**
+ * Reset (terminate) the cached SponsorSkipperNet Web Worker after model updates or deletion
+ * so updated ONNX weights are picked up immediately without restarting the application.
+ */
+export function resetSponsorSkipperWorker() {
+  disposeSponsorSkipperWorker()
 }
 
 /**
@@ -313,7 +338,11 @@ function handleWorkerMessage(event) {
  * @param {string} throttleMode
  * @returns {Promise<Worker | null>}
  */
-async function ensureWorkerInitialized(backend, throttleMode) {
+async function ensureWorkerInitialized(backend, throttleMode, modelVersion) {
+  const targetVersion = normalizeModelVersion(modelVersion)
+  if (singletonWorker && loadedWorkerModelVersion && loadedWorkerModelVersion !== targetVersion) {
+    resetSponsorSkipperWorker()
+  }
   if (singletonWorker && workerInitPromise) {
     await workerInitPromise
     return singletonWorker
@@ -373,6 +402,7 @@ async function ensureWorkerInitialized(backend, throttleMode) {
       )
     })
 
+    loadedWorkerModelVersion = targetVersion
     return worker
   })()
 
@@ -467,25 +497,9 @@ export async function scanVideoWithSponsorSkipperNet({
   const safeDuration = Number.isFinite(Number(durationSec)) && Number(durationSec) > 0
     ? Number(durationSec)
     : 0
-  const cacheKey = buildCacheKey(videoId, cid, safeSponsorTh, safeOtherTh)
 
-  // 1. Instant 0ms IndexedDB cache lookup (7-day TTL)
-  const cached = await readCachedSegments(cacheKey)
-  if (signal?.aborted) return []
-  if (cached) {
-    const guarded = applyFullVideoGuardrail(cached.segments, safeDuration)
-    onProgress?.({
-      percent: 100,
-      stage: 'cache',
-      backend: cached.backend || workerActiveBackend,
-      scannedSec: safeDuration,
-      totalSec: safeDuration,
-    })
-    onSegments?.(guarded)
-    return guarded
-  }
-
-  // 2. Check model installation cleanly — never throw when models are not installed
+  // 1. Check live model installation & version first (fast local IPC) so cache keys
+  //    track the installed `status.version` and updated models invalidate old cached scans.
   const ftElectron = globalThis.window?.ftElectron
   if (!ftElectron || typeof ftElectron.ssnModelStatus !== 'function') {
     onProgress?.({ percent: 0, stage: 'skipped', backend: 'unknown' })
@@ -504,10 +518,33 @@ export async function scanVideoWithSponsorSkipperNet({
 
   if (!status?.installed) {
     if (singletonWorker) {
-      disposeSponsorSkipperWorker()
+      resetSponsorSkipperWorker()
     }
     onProgress?.({ percent: 0, stage: 'skipped', backend: 'unknown' })
     return []
+  }
+
+  const activeModelVersion = normalizeModelVersion(status.version)
+  if (singletonWorker && loadedWorkerModelVersion && loadedWorkerModelVersion !== activeModelVersion) {
+    resetSponsorSkipperWorker()
+  }
+
+  const cacheKey = buildCacheKey(videoId, cid, activeModelVersion, safeSponsorTh, safeOtherTh)
+
+  // 2. Instant 0ms IndexedDB cache lookup (7-day TTL, version-scoped)
+  const cached = await readCachedSegments(cacheKey)
+  if (signal?.aborted) return []
+  if (cached) {
+    const guarded = applyFullVideoGuardrail(cached.segments, safeDuration)
+    onProgress?.({
+      percent: 100,
+      stage: 'cache',
+      backend: cached.backend || workerActiveBackend,
+      scannedSec: safeDuration,
+      totalSec: safeDuration,
+    })
+    onSegments?.(guarded)
+    return guarded
   }
 
   if (!audioScanStream || !Array.isArray(audioScanStream.urls) || audioScanStream.urls.length === 0) {
@@ -526,7 +563,7 @@ export async function scanVideoWithSponsorSkipperNet({
 
   let worker
   try {
-    worker = await ensureWorkerInitialized(backend, throttleMode)
+    worker = await ensureWorkerInitialized(backend, throttleMode, activeModelVersion)
   } catch (err) {
     console.warn('[SponsorSkipperNet] Worker initialization failed:', err)
     onProgress?.({ percent: 0, stage: 'error', backend: workerActiveBackend })
@@ -718,11 +755,12 @@ export async function scanVideoWithSponsorSkipperNet({
       effectiveDuration
     )
 
-    // 7. Write final segments to 7-day IndexedDB cache
+    // 7. Write final segments to 7-day IndexedDB cache (scoped by activeModelVersion)
     await writeCachedSegments({
       cacheKey,
       videoId,
       cid,
+      modelVersion: activeModelVersion,
       backend: finishRes.backend || jobState.backend || workerActiveBackend,
       segments: finalSegments,
     })
