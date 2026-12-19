@@ -33,6 +33,29 @@
           @click="handleResetSponsorBlockUrl"
         />
       </FtFlexBox>
+      <div
+        class="mirrorNodesBar"
+        data-bsb-mirror-nodes="true"
+        :data-bsb-mirror-count="mirrorNodesStatus.count"
+      >
+        <p class="mirrorNodesMeta">
+          <span>
+            {{ t('Settings.SponsorBlock Settings.Mirror Nodes.Status', { count: mirrorNodesStatus.count }) }}
+          </span>
+          <span>
+            • {{ mirrorNodesSyncedLabel }}
+          </span>
+        </p>
+        <FtButton
+          class="mirrorRefreshButton"
+          :label="isRefreshingMirrors ? t('Settings.SponsorBlock Settings.Mirror Nodes.Refreshing') : t('Settings.SponsorBlock Settings.Mirror Nodes.Refresh')"
+          :icon="['fas', 'sync']"
+          text-color="var(--primary-text-color)"
+          background-color="var(--secondary-card-bg-color)"
+          :disabled="isRefreshingMirrors"
+          @click="handleRefreshBsbMirrors"
+        />
+      </div>
       <FtFlexBox>
         <FtSelect
           :placeholder="t('Settings.SponsorBlock Settings.Video Label Mode.Label')"
@@ -236,6 +259,9 @@
             v-if="modelStatus?.installed"
             class="modelMeta"
           >
+            <span v-if="modelStatus.version">
+              {{ t('Settings.SponsorBlock Settings.SponsorSkipperNet.Version Info', { version: modelStatus.version }) }} •
+            </span>
             <span>
               {{ t('Settings.SponsorBlock Settings.SponsorSkipperNet.Model Size Info', { size: formattedModelSize }) }}
             </span>
@@ -243,6 +269,21 @@
               • {{ t('Settings.SponsorBlock Settings.SponsorSkipperNet.Model Source Info', { source: modelStatus.source }) }}
             </span>
           </p>
+          <div
+            v-if="ssnUpdateInfo?.updateAvailable && ssnUpdateInfo?.compatible !== false"
+            class="modelUpdateBanner"
+            data-ssn-update-available="true"
+          >
+            <span>
+              {{ t('Settings.SponsorBlock Settings.SponsorSkipperNet.Update Available', { version: ssnUpdateInfo.latestVersion }) }}
+            </span>
+            <FtButton
+              :label="t('Settings.SponsorBlock Settings.SponsorSkipperNet.Update To Version', { version: ssnUpdateInfo.latestVersion })"
+              :icon="['fas', 'download']"
+              :disabled="isModelBusy"
+              @click="handleUpdateSsnModel"
+            />
+          </div>
           <div
             v-if="isModelBusy"
             class="modelProgressWrapper"
@@ -276,6 +317,14 @@
                 :icon="['fas', 'download']"
                 :disabled="isModelBusy"
                 @click="handleDownloadSsnModel"
+              />
+              <FtButton
+                :label="isCheckingSsnUpdate ? t('Settings.SponsorBlock Settings.SponsorSkipperNet.Checking Updates') : t('Settings.SponsorBlock Settings.SponsorSkipperNet.Check Updates')"
+                :icon="['fas', 'sync']"
+                text-color="var(--primary-text-color)"
+                background-color="var(--card-bg-color)"
+                :disabled="isModelBusy || isCheckingSsnUpdate"
+                @click="handleCheckSsnUpdate"
               />
               <FtButton
                 :label="t('Settings.SponsorBlock Settings.SponsorSkipperNet.Import Local Zip')"
@@ -394,9 +443,16 @@ import store from '../store/index'
 
 import { showToast } from '../helpers/utils'
 import { checkBilibiliChannelId, findChannelTagInfo } from '../helpers/channels.js'
-import { DEFAULT_BSB_URL } from '../helpers/sponsorblock.js'
+import {
+  DEFAULT_BSB_URL,
+  getBsbRouterNodesStatus,
+  refreshBsbMirrorNodes
+} from '../helpers/sponsorblock.js'
 import { parseUploaderIntroRules } from '../helpers/danmakuFlashDrop.js'
-import { clearSponsorSkipperCache } from '../helpers/sponsorskippernet/index.js'
+import {
+  clearSponsorSkipperCache,
+  resetSponsorSkipperWorker
+} from '../helpers/sponsorskippernet/index.js'
 
 const { t } = useI18n()
 
@@ -522,7 +578,62 @@ const ssnThrottleNames = computed(() => [
 
 const modelStatus = ref(null)
 const modelProgress = ref(null)
+const ssnUpdateInfo = ref(null)
 const isModelActionPending = ref(false)
+const isCheckingSsnUpdate = ref(false)
+const isRefreshingMirrors = ref(false)
+const mirrorNodesStatus = ref({
+  primaryUrl: DEFAULT_SPONSORBLOCK_URL,
+  activeNodes: [],
+  syncedAt: null,
+  count: 0,
+  source: 'builtin'
+})
+
+const mirrorNodesSyncedLabel = computed(() => {
+  const syncedAt = mirrorNodesStatus.value?.syncedAt
+  if (!syncedAt) {
+    return t('Settings.SponsorBlock Settings.Mirror Nodes.Never Synced')
+  }
+  const date = new Date(syncedAt)
+  const formatted = Number.isNaN(date.getTime()) ? String(syncedAt) : date.toLocaleString()
+  return t('Settings.SponsorBlock Settings.Mirror Nodes.Last Synced', { time: formatted })
+})
+
+function refreshMirrorNodesStatus() {
+  try {
+    const status = getBsbRouterNodesStatus()
+    if (status) {
+      mirrorNodesStatus.value = status
+    }
+  } catch (err) {
+    console.warn('Failed to read BSB mirror node status:', err)
+  }
+}
+
+async function handleRefreshBsbMirrors() {
+  if (isRefreshingMirrors.value) { return }
+  isRefreshingMirrors.value = true
+  try {
+    const result = await refreshBsbMirrorNodes({ force: true })
+    refreshMirrorNodesStatus()
+    if (result?.ok) {
+      showToast(t('Settings.SponsorBlock Settings.Mirror Nodes.Refresh Success', {
+        count: result.count ?? mirrorNodesStatus.value.count
+      }))
+    } else {
+      showToast(t('Settings.SponsorBlock Settings.Mirror Nodes.Refresh Failed', {
+        error: result?.error || 'Unknown error'
+      }))
+    }
+  } catch (err) {
+    showToast(t('Settings.SponsorBlock Settings.Mirror Nodes.Refresh Failed', {
+      error: err?.message || String(err)
+    }))
+  } finally {
+    isRefreshingMirrors.value = false
+  }
+}
 /** @type {(() => void) | null} */
 let unsubscribeModelProgress = null
 
@@ -575,7 +686,40 @@ async function refreshModelStatus() {
   }
 }
 
-async function handleDownloadSsnModel() {
+async function handleCheckSsnUpdate() {
+  if (!USING_ELECTRON || typeof window.ftElectron?.ssnModelCheckUpdate !== 'function' || isCheckingSsnUpdate.value) {
+    return
+  }
+
+  isCheckingSsnUpdate.value = true
+  try {
+    const result = await window.ftElectron.ssnModelCheckUpdate({ force: true })
+    if (!result?.ok) {
+      showToast(t('Settings.SponsorBlock Settings.SponsorSkipperNet.Check Update Failed', {
+        error: result?.error || 'Unknown error'
+      }))
+      return
+    }
+
+    ssnUpdateInfo.value = result
+    if (result.updateAvailable && result.compatible !== false) {
+      showToast(t('Settings.SponsorBlock Settings.SponsorSkipperNet.Update Available', {
+        version: result.latestVersion
+      }))
+    } else {
+      const version = result.currentVersion || result.latestVersion || ''
+      showToast(t('Settings.SponsorBlock Settings.SponsorSkipperNet.Up To Date', { version }))
+    }
+  } catch (err) {
+    showToast(t('Settings.SponsorBlock Settings.SponsorSkipperNet.Check Update Failed', {
+      error: err?.message || String(err)
+    }))
+  } finally {
+    isCheckingSsnUpdate.value = false
+  }
+}
+
+async function runSsnModelDownload(options = {}) {
   if (!USING_ELECTRON || typeof window.ftElectron?.ssnModelDownload !== 'function' || isModelBusy.value) {
     return
   }
@@ -584,9 +728,10 @@ async function handleDownloadSsnModel() {
   modelProgress.value = { phase: 'downloading', percent: 0, receivedBytes: 0, totalBytes: 0, message: '' }
 
   try {
-    const mirrorUrl = sponsorSkipperNetModelMirrorUrl.value.trim()
-    const result = await window.ftElectron.ssnModelDownload(mirrorUrl ? { url: mirrorUrl } : {})
+    const result = await window.ftElectron.ssnModelDownload(options)
     if (result?.ok) {
+      resetSponsorSkipperWorker()
+      ssnUpdateInfo.value = null
       if (result.status) {
         modelStatus.value = result.status
       } else {
@@ -608,6 +753,21 @@ async function handleDownloadSsnModel() {
   }
 }
 
+function handleDownloadSsnModel() {
+  const mirrorUrl = sponsorSkipperNetModelMirrorUrl.value.trim()
+  runSsnModelDownload(mirrorUrl ? { url: mirrorUrl } : {})
+}
+
+function handleUpdateSsnModel() {
+  if (!ssnUpdateInfo.value) { return }
+  runSsnModelDownload({
+    url: ssnUpdateInfo.value.downloadUrl,
+    sha256: ssnUpdateInfo.value.sha256,
+    version: ssnUpdateInfo.value.latestVersion,
+    assetName: ssnUpdateInfo.value.assetName
+  })
+}
+
 async function handleImportSsnModel() {
   if (!USING_ELECTRON || typeof window.ftElectron?.ssnModelImport !== 'function' || isModelBusy.value) {
     return
@@ -618,6 +778,8 @@ async function handleImportSsnModel() {
     const result = await window.ftElectron.ssnModelImport({ mode: 'auto' })
     if (result?.canceled) { return }
     if (result?.ok) {
+      resetSponsorSkipperWorker()
+      ssnUpdateInfo.value = null
       if (result.status) {
         modelStatus.value = result.status
       } else {
@@ -648,6 +810,8 @@ async function handleDeleteSsnModel() {
   try {
     const result = await window.ftElectron.ssnModelDelete()
     if (result?.ok) {
+      resetSponsorSkipperWorker()
+      ssnUpdateInfo.value = null
       if (result.status) {
         modelStatus.value = result.status
       } else {
@@ -675,6 +839,7 @@ async function handleClearSsnCache() {
 
 onMounted(() => {
   verifySponsorBlockExcludedChannels()
+  refreshMirrorNodesStatus()
   if (useSponsorSkipperNet.value) {
     refreshModelStatus()
   }
@@ -981,6 +1146,29 @@ async function verifySponsorBlockExcludedChannels() {
   flex: 0 0 auto;
 }
 
+.mirrorNodesBar {
+  align-items: center;
+  background-color: var(--secondary-card-bg-color);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  margin-block: 8px 12px;
+  padding-block: 8px;
+  padding-inline: 12px;
+}
+
+.mirrorNodesMeta {
+  color: var(--secondary-text-color);
+  font-size: 13px;
+  margin-block: 0;
+}
+
+.mirrorRefreshButton {
+  flex: 0 0 auto;
+}
+
 .introRuleAddRow {
   align-items: flex-end;
   gap: 10px;
@@ -1074,6 +1262,21 @@ async function verifySponsorBlockExcludedChannels() {
   color: var(--secondary-text-color);
   font-size: 13px;
   margin-block: 0 10px;
+}
+
+.modelUpdateBanner {
+  align-items: center;
+  background-color: var(--card-bg-color);
+  border-inline-start: 3px solid var(--accent-color);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 10px;
+  justify-content: space-between;
+  margin-block: 8px 10px;
+  padding-block: 8px;
+  padding-inline: 12px;
 }
 
 .modelProgressWrapper {

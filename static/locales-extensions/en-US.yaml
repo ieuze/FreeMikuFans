@@ -1,0 +1,163 @@
+Settings:
+  CdnAccelerator:
+    Section Title: CDN Accelerator
+    Description: Automatically monitors Bilibili video CDN throughput and switches to faster UPOS mirrors only when playback stalls or falls behind, without breaking overseas playback.
+    Mode: Routing Mode
+    Mode Auto: Auto (Start Native + Smart Switch)
+    Mode Fixed: Fixed UPOS Node
+    Mode Off: Off (Native Only)
+    Fixed Node: Fixed UPOS Mirror
+    Fixed Node Default: Select a UPOS mirror...
+    Custom Host: Custom UPOS Hostname
+    Custom Host Placeholder: Optional custom UPOS host (e.g. upos-sz-mirrorcosov.bilivideo.com)
+    MCDN Mode: MCDN Proxy Mode
+    MCDN Proxy All: Proxy All MCDN Streams
+    MCDN Proxy V1: Proxy MCDN v1 Only
+    MCDN Replace: Replace with UPOS Mirror
+    Show Player Button: Show CDN Accelerator button in video player
+    Prefer Overseas: Prefer overseas-friendly UPOS mirrors
+    Auto Sync Catalog: Auto-sync UPOS catalog on startup
+    Catalog Sync Title: Upstream CDN Catalog
+    Catalog Builtin: Built-in catalog
+    Catalog Version Info: 'Catalog: {version}'
+    Catalog Synced Info: 'Last synced: {time}'
+    Sync Catalog: Sync CDN List from Upstream
+    Syncing Catalog: Syncing...
+    Sync Success: 'Synced CDN catalog ({version})'
+    Sync Failed: 'CDN catalog sync failed: {error}'
+    Reset Catalog: Reset to Built-in
+    Reset Catalog Success: Reset CDN catalog to built-in list
+    Learned Hosts Title: Learned CDN Host Performance
+    Learned Hosts Empty: No CDN host measurements recorded yet. Play a Bilibili video to start learning.
+    Host Column: Host
+    Speed Column: Measured Speed
+    Status Column: Status
+    Status Healthy: Healthy
+    Status Penalized: Penalized
+    Speed Mbps: '{value} Mbps'
+    Clear Learned History: Clear Learned History
+    Clear History Success: Cleared learned CDN host history
+    Copy Diagnostics: Copy Diagnostics
+    Diagnostics Copied: Sanitized CDN diagnostics copied to clipboard
+    Diagnostics Failed: Failed to copy diagnostics
+    Electron Only: Upstream catalog sync requires the desktop Electron app.
+  Framegen:
+    Section Title: Framegen
+    Description: Local WebGPU AI frame interpolation (FlyHigh) and optional TinySR 2x neural upscaling + picture enhancement, rendered directly inside the player.
+    GPU Status Checking: Checking WebGPU capabilities...
+    GPU Ready F16: 'WebGPU Ready (FP16) — {gpu}'
+    GPU Ready F32: 'WebGPU Ready (FP32, no TinySR) — {gpu}'
+    GPU Disabled HW Accel: Hardware acceleration is disabled — re-enable it in Experimental Settings to use Framegen
+    GPU Unavailable: 'WebGPU unavailable: {reason}'
+    Engine Manager: Offline Engine & Weights Manager
+    Status Installed Version: 'Installed {version}'
+    Status Installed: Installed
+    Status Not Installed: Not Installed
+    Status Checking: Checking...
+    Engine Size Info: 'Engine size: {size}'
+    Engine Source Info: 'Source: {source}'
+    Check Updates: Check for Updates
+    Checking Updates: Checking...
+    Update Available: 'Update available: {version}'
+    Update To Version: 'Update to {version}'
+    Up To Date: 'Engine is up to date ({version})'
+    Check Update Failed: 'Update check failed: {error}'
+    Download Engine: Download Engine (~2.5 MB)
+    Downloading: Downloading...
+    Verifying: Verifying SHA-256...
+    Extracting: Extracting engine files...
+    Import Local: Import Local ZIP / Folder
+    Delete Engine: Delete Engine
+    Custom Mirror Placeholder: Optional custom engine mirror URL (https://...)
+    Download Success: Framegen engine installed successfully
+    Download Failed: 'Engine download failed: {error}'
+    Import Success: Framegen engine imported successfully
+    Import Failed: 'Engine import failed: {error}'
+    Delete Success: Framegen engine deleted
+    License Notice: 'Licensing: FreeMikuFans host code is MIT; FlyHigh WebGPU runtime is Apache-2.0; downloaded neural weights are licensed under CC BY-NC 4.0 / non-commercial personal use (see WEIGHTS_LICENSE.md).'
+    Electron Only: Offline engine management requires the desktop Electron app.
+    Enable: Enable Framegen
+    Auto Start: Auto-start Framegen on video load
+    Target Rate: Target Frame Rate
+    Rate Auto: Auto (Match Display Hz)
+    Rate 2x: 2x Source FPS
+    Rate 60: 60 FPS
+    Rate 120: 120 FPS
+    Model Quality: Model Quality
+    Quality Auto: Auto (GPU-Adaptive)
+    Quality FG2: FlyHighFG2 (High Quality)
+    Quality FG2s: FlyHighFG2s (Fast / Integrated GPU)
+    Anime Mode: Anime Mode
+    Subtitle Protection: Subtitle & HUD Protection
+    Upscale: TinySR 2x Neural Upscale
+    Upscale No F16 Tooltip: Requires WebGPU shader-f16 support on your GPU
+    Picture Mode: Picture Mode
+    Picture Standard: Standard
+    Picture Vivid: Vivid
+    Picture Cinema: Cinema
+    Picture Anime: Anime
+    Picture Soft: Soft
+    Picture Crisp: Crisp
+    Picture Warm: Warm
+    Sharpness: Sharpness
+    HDR Tone Mapping: Extended HDR Tone Mapping
+    Compare Split: Split-Screen Compare Mode
+    Show HUD: Show FPS / Model HUD Overlay
+  SponsorBlock Settings:
+    Mirror Nodes:
+      Status: '{count} active mirror nodes'
+      Last Synced: 'Last synced: {time}'
+      Never Synced: Built-in node list
+      Refresh: Refresh Mirror Nodes
+      Refreshing: Refreshing...
+      Refresh Success: 'Refreshed {count} active mirror nodes'
+      Refresh Failed: 'Failed to refresh mirror nodes: {error}'
+    SponsorSkipperNet:
+      Version Info: 'Version: {version}'
+      Check Updates: Check for Updates
+      Checking Updates: Checking...
+      Update Available: 'Update available: {version}'
+      Update To Version: 'Update to {version}'
+      Up To Date: 'Model is up to date ({version})'
+      Check Update Failed: 'Update check failed: {error}'
+Video:
+  Player:
+    Framegen:
+      Label: Framegen
+      On: Framegen is on
+      Off: Framegen is off
+      Preparing: Framegen preparing...
+      Passthrough: Framegen passthrough
+      Unavailable: Framegen unavailable on this GPU
+      Not Installed: Framegen engine is not installed. Open Settings → Framegen to download it.
+      Compare Original: Original
+      Compare Enhanced: Framegen
+      Compare Slider: Compare split slider
+      Hud Fps: '{fps} FPS'
+    CdnAccelerator:
+      Button Label: CDN Accelerator
+      Panel Title: CDN Accelerator
+      Close: Close
+      Active Host: Active CDN
+      No Host: Native (waiting)
+      Mode: Mode
+      Mode Auto: Auto
+      Mode Fixed: Fixed UPOS
+      Mode Off: Off
+      Cache: Cache
+      Cache Hit: HIT
+      Cache Miss: MISS
+      Cache Unknown: '—'
+      Speed: Speed
+      Required Speed: Required
+      Speed Unit Mbps: '{value} Mbps'
+      Recent Switches: Recent switches
+      No Switches: No switches yet
+      Test Servers: Test other servers
+      Testing Servers: Testing...
+      Test Complete: Server probe finished
+    Stats:
+      CDN Host: 'CDN Host: {host} ({cache})'
+      CDN Speed: 'CDN Speed: {speed} ({mode})'
+KeyboardShortcutPrompt:
+  Toggle Framegen: Toggle Framegen

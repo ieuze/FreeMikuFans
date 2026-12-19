@@ -1,0 +1,163 @@
+Settings:
+  CdnAccelerator:
+    Section Title: CDN 加速
+    Description: 实时监测 Bilibili 视频分片吞吐速率，仅在卡顿或带宽不足时智能竞速切换至更快的 UPOS 镜像节点，不影响海外节点正常播放。
+    Mode: 路由模式
+    Mode Auto: 自动（默认原生 + 智能切线）
+    Mode Fixed: 固定 UPOS 节点
+    Mode Off: 关闭（仅原生节点）
+    Fixed Node: 固定 UPOS 镜像节点
+    Fixed Node Default: 请选择 UPOS 镜像节点...
+    Custom Host: 自定义 UPOS 主机名
+    Custom Host Placeholder: 可选自定义 UPOS 域名（例如 upos-sz-mirrorcosov.bilivideo.com）
+    MCDN Mode: MCDN 代理模式
+    MCDN Proxy All: 代理全部 MCDN 流
+    MCDN Proxy V1: 仅代理 MCDN v1
+    MCDN Replace: 替换为 UPOS 镜像
+    Show Player Button: 在视频播放器控制栏显示 CDN 加速按钮
+    Prefer Overseas: 优先选择海外友好 UPOS 镜像
+    Auto Sync Catalog: 启动时自动同步 UPOS 节点目录
+    Catalog Sync Title: 上游 CDN 节点目录
+    Catalog Builtin: 内置节点目录
+    Catalog Version Info: '目录版本：{version}'
+    Catalog Synced Info: '上次同步：{time}'
+    Sync Catalog: 从上游同步 CDN 列表
+    Syncing Catalog: 正在同步...
+    Sync Success: '已同步 CDN 节点目录（{version}）'
+    Sync Failed: 'CDN 节点目录同步失败：{error}'
+    Reset Catalog: 恢复内置列表
+    Reset Catalog Success: 已恢复为内置 CDN 节点列表
+    Learned Hosts Title: 已学习节点测速记录
+    Learned Hosts Empty: 尚无 CDN 节点测速记录，播放任意 Bilibili 视频后将自动记录。
+    Host Column: 节点域名
+    Speed Column: 实测速率
+    Status Column: 状态
+    Status Healthy: 正常
+    Status Penalized: 降权冷却
+    Speed Mbps: '{value} Mbps'
+    Clear Learned History: 清除学习记录
+    Clear History Success: 已清除已学习的 CDN 节点记录
+    Copy Diagnostics: 复制诊断信息
+    Diagnostics Copied: 已复制脱敏 CDN 诊断信息到剪贴板
+    Diagnostics Failed: 复制诊断信息失败
+    Electron Only: 上游节点同步需要 Electron 桌面客户端。
+  Framegen:
+    Section Title: Framegen（AI 补帧）
+    Description: 基于本地 WebGPU 的 FlyHigh AI 实时补帧引擎，并支持可选 TinySR 2x 超分辨率与画质增强，直接在播放器内渲染。
+    GPU Status Checking: 正在检测 WebGPU 硬件能力...
+    GPU Ready F16: 'WebGPU 就绪（FP16）— {gpu}'
+    GPU Ready F32: 'WebGPU 就绪（FP32，不支持 TinySR）— {gpu}'
+    GPU Disabled HW Accel: 硬件加速已禁用 — 请先在“实验性设置”中重新启用硬件加速
+    GPU Unavailable: 'WebGPU 不可用：{reason}'
+    Engine Manager: 离线引擎与权重管理
+    Status Installed Version: '已安装 {version}'
+    Status Installed: 已安装
+    Status Not Installed: 未安装
+    Status Checking: 检查中...
+    Engine Size Info: '引擎大小：{size}'
+    Engine Source Info: '来源：{source}'
+    Check Updates: 检查更新
+    Checking Updates: 检查中...
+    Update Available: '发现新版本：{version}'
+    Update To Version: '更新至 {version}'
+    Up To Date: '已是最新版本（{version}）'
+    Check Update Failed: '检查更新失败：{error}'
+    Download Engine: 下载引擎（约 2.5 MB）
+    Downloading: 下载中...
+    Verifying: 正在校验 SHA-256...
+    Extracting: 正在解压引擎文件...
+    Import Local: 导入本地 ZIP / 文件夹
+    Delete Engine: 删除引擎
+    Custom Mirror Placeholder: 可选自定义引擎镜像 URL（https://...）
+    Download Success: Framegen 引擎安装成功
+    Download Failed: '引擎下载失败：{error}'
+    Import Success: Framegen 引擎导入成功
+    Import Failed: '引擎导入失败：{error}'
+    Delete Success: Framegen 引擎已删除
+    License Notice: '许可说明：FreeMikuFans 宿主代码采用 MIT；FlyHigh WebGPU 运行时采用 Apache-2.0；下载的神经网络权重采用 CC BY-NC 4.0 / 非商业个人使用许可（详见 WEIGHTS_LICENSE.md）。'
+    Electron Only: 离线引擎管理需要 Electron 桌面客户端。
+    Enable: 启用 Framegen
+    Auto Start: 视频加载时自动开启 Framegen
+    Target Rate: 目标帧率
+    Rate Auto: 自动（匹配显示器刷新率）
+    Rate 2x: 2 倍原始帧率
+    Rate 60: 60 FPS
+    Rate 120: 120 FPS
+    Model Quality: 模型画质
+    Quality Auto: 自动（按显卡自适应）
+    Quality FG2: FlyHighFG2（高画质）
+    Quality FG2s: FlyHighFG2s（轻量 / 核显）
+    Anime Mode: 动漫模式
+    Subtitle Protection: 字幕与界面保护
+    Upscale: TinySR 2x 神经超分
+    Upscale No F16 Tooltip: 需要显卡支持 WebGPU shader-f16 特性
+    Picture Mode: 画面模式
+    Picture Standard: 标准
+    Picture Vivid: 鲜艳
+    Picture Cinema: 影院
+    Picture Anime: 动漫
+    Picture Soft: 柔和
+    Picture Crisp: 锐利
+    Picture Warm: 暖色
+    Sharpness: 锐化强度
+    HDR Tone Mapping: 扩展 HDR 色调映射
+    Compare Split: 分屏对比模式
+    Show HUD: 显示 FPS / 模型信息悬浮窗
+  SponsorBlock Settings:
+    Mirror Nodes:
+      Status: '当前可用镜像节点：{count} 个'
+      Last Synced: '上次同步：{time}'
+      Never Synced: 使用内置节点列表
+      Refresh: 刷新镜像节点
+      Refreshing: 刷新中...
+      Refresh Success: '已刷新 {count} 个可用镜像节点'
+      Refresh Failed: '刷新镜像节点失败：{error}'
+    SponsorSkipperNet:
+      Version Info: '版本：{version}'
+      Check Updates: 检查更新
+      Checking Updates: 检查中...
+      Update Available: '发现新版本：{version}'
+      Update To Version: '更新至 {version}'
+      Up To Date: '模型已是最新版本（{version}）'
+      Check Update Failed: '检查更新失败：{error}'
+Video:
+  Player:
+    Framegen:
+      Label: AI 补帧
+      On: Framegen 已开启
+      Off: Framegen 已关闭
+      Preparing: Framegen 初始化中...
+      Passthrough: Framegen 直通模式
+      Unavailable: 当前显卡不支持 Framegen
+      Not Installed: 尚未安装 Framegen 引擎，请前往“设置 → Framegen”下载。
+      Compare Original: 原画面
+      Compare Enhanced: Framegen
+      Compare Slider: 分屏对比滑块
+      Hud Fps: '{fps} FPS'
+    CdnAccelerator:
+      Button Label: CDN 加速
+      Panel Title: CDN 加速状态
+      Close: 关闭
+      Active Host: 当前 CDN 节点
+      No Host: 原生节点（等待数据）
+      Mode: 模式
+      Mode Auto: 自动
+      Mode Fixed: 固定 UPOS
+      Mode Off: 关闭
+      Cache: 缓存状态
+      Cache Hit: HIT
+      Cache Miss: MISS
+      Cache Unknown: '—'
+      Speed: 当前速率
+      Required Speed: 需求码率
+      Speed Unit Mbps: '{value} Mbps'
+      Recent Switches: 最近切换记录
+      No Switches: 暂无切换记录
+      Test Servers: 测试其他服务器
+      Testing Servers: 测试中...
+      Test Complete: 服务器测速完成
+    Stats:
+      CDN Host: 'CDN 节点：{host}（{cache}）'
+      CDN Speed: 'CDN 速率：{speed}（{mode}）'
+KeyboardShortcutPrompt:
+  Toggle Framegen: 开关 Framegen 补帧
