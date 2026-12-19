@@ -28,7 +28,7 @@ import contextMenu from 'electron-context-menu'
 
 import packageDetails from '../../package.json'
 import { handleOpenInExternalPlayer } from './externalPlayer'
-import { createSponsorSkipperModelManager } from './sponsorSkipperModel'
+import { registerExtensionMainHandlers } from './extensions/index.js'
 import {
   isFreeTubeUrl,
   isBilibiliMediaCdnUrl,
@@ -595,6 +595,7 @@ function runApp() {
         '*://*.hdslb.com/*',
         '*://*.bilivideo.com/*',
         '*://*.bilivideo.cn/*',
+        '*://*.bilivideo.net/*',
         '*://*.akamaized.net/*',
         '*://*.biliplus.com/*',
         '*://*.mountaintoys.cn/*',
@@ -646,6 +647,7 @@ function runApp() {
         '*://*.bilibili.com/*',
         '*://*.bilivideo.com/*',
         '*://*.bilivideo.cn/*',
+        '*://*.bilivideo.net/*',
         '*://*.akamaized.net/*',
         '*://*.szbdyd.com/*',
         '*://*.mountaintoys.cn/*',
@@ -662,6 +664,14 @@ function runApp() {
       'reporting-endpoints',
     ])
 
+    const exposedMediaCdnHeaders = [
+      'eo-cache-status',
+      'x-cache',
+      'x-cache-status',
+      'via',
+      'nginx-hit',
+    ]
+
     session.defaultSession.webRequest.onHeadersReceived(bilibiliResponseFilter, ({ responseHeaders, url }, callback) => {
       if (responseHeaders) {
         const urlObj = URL.parse(url)
@@ -671,6 +681,7 @@ function runApp() {
           const isMediaCdn = isBilibiliMediaCdnUrl(urlObj)
 
           if (isBiliDomain || isMediaCdn) {
+            let existingExposeKey = null
             for (const headerName of Object.keys(responseHeaders)) {
               const lower = headerName.toLowerCase()
               if (
@@ -678,7 +689,38 @@ function runApp() {
                 (isMediaCdn && lower === 'alt-svc')
               ) {
                 delete responseHeaders[headerName]
+              } else if (isMediaCdn && lower === 'access-control-expose-headers') {
+                existingExposeKey = headerName
               }
+            }
+
+            if (isMediaCdn) {
+              const seen = new Set()
+              const merged = []
+              if (existingExposeKey) {
+                const rawExisting = responseHeaders[existingExposeKey]
+                const values = Array.isArray(rawExisting) ? rawExisting : [String(rawExisting ?? '')]
+                for (const val of values) {
+                  for (const token of String(val).split(',')) {
+                    const trimmed = token.trim()
+                    const lower = trimmed.toLowerCase()
+                    if (trimmed && !seen.has(lower)) {
+                      seen.add(lower)
+                      merged.push(trimmed)
+                    }
+                  }
+                }
+                if (existingExposeKey !== 'Access-Control-Expose-Headers') {
+                  delete responseHeaders[existingExposeKey]
+                }
+              }
+              for (const header of exposedMediaCdnHeaders) {
+                if (!seen.has(header)) {
+                  seen.add(header)
+                  merged.push(header)
+                }
+              }
+              responseHeaders['Access-Control-Expose-Headers'] = [merged.join(', ')]
             }
           }
         }
@@ -1607,56 +1649,17 @@ function runApp() {
     return null
   })
 
-  const ssnModelManager = createSponsorSkipperModelManager({
+  registerExtensionMainHandlers({
     app,
     dialog,
     net,
     session,
-    getBundledDir: () => process.env.NODE_ENV === 'development'
-      ? path.join(__dirname, '../../static/sponsorskippernet')
-      : path.join(__dirname, 'static/sponsorskippernet'),
-    broadcastProgress: (progress) => {
-      for (const window of BrowserWindow.getAllWindows()) {
-        if (!window.isDestroyed() && isFreeTubeUrl(window.webContents.getURL())) {
-          window.webContents.send(IpcChannels.SSN_MODEL_PROGRESS, progress)
-        }
-      }
-    },
-  })
-
-  ipcMain.handle(IpcChannels.SSN_MODEL_STATUS, async (event) => {
-    if (!isFreeTubeUrl(event.senderFrame.url)) {
-      return null
-    }
-    return await ssnModelManager.getStatus()
-  })
-
-  ipcMain.handle(IpcChannels.SSN_MODEL_DOWNLOAD, async (event, options) => {
-    if (!isFreeTubeUrl(event.senderFrame.url)) {
-      return { ok: false, error: 'Unauthorized caller' }
-    }
-    return await ssnModelManager.downloadModels(options)
-  })
-
-  ipcMain.handle(IpcChannels.SSN_MODEL_IMPORT, async (event, options) => {
-    if (!isFreeTubeUrl(event.senderFrame.url)) {
-      return { ok: false, error: 'Unauthorized caller' }
-    }
-    return await ssnModelManager.importModels(BrowserWindow.fromWebContents(event.sender), options)
-  })
-
-  ipcMain.handle(IpcChannels.SSN_MODEL_DELETE, async (event) => {
-    if (!isFreeTubeUrl(event.senderFrame.url)) {
-      return { ok: false, error: 'Unauthorized caller' }
-    }
-    return await ssnModelManager.deleteModels()
-  })
-
-  ipcMain.handle(IpcChannels.SSN_MODEL_READ_FILE, async (event, filename) => {
-    if (!isFreeTubeUrl(event.senderFrame.url)) {
-      return null
-    }
-    return await ssnModelManager.readFile(filename)
+    ipcMain,
+    BrowserWindow,
+    isFreeTubeUrl,
+    staticDir: process.env.NODE_ENV === 'development'
+      ? path.join(__dirname, '../../static')
+      : path.join(__dirname, 'static'),
   })
 
   ipcMain.on(IpcChannels.ENABLE_PROXY, (event, url) => {

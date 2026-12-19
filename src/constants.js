@@ -1,3 +1,9 @@
+import {
+  ExtensionIpcChannels,
+  ExtensionPlayerIcons,
+  ExtensionPlayerShortcuts,
+} from './constants.extensions.js'
+
 // IPC Channels
 const IpcChannels = {
   ENABLE_PROXY: 'enable-proxy',
@@ -47,12 +53,7 @@ const IpcChannels = {
   OPEN_IN_EXTERNAL_PLAYER: 'open-in-external-player',
   OPEN_IN_EXTERNAL_PLAYER_RESULT: 'open-in-external-player-result',
 
-  SSN_MODEL_STATUS: 'ssn-model-status',
-  SSN_MODEL_DOWNLOAD: 'ssn-model-download',
-  SSN_MODEL_IMPORT: 'ssn-model-import',
-  SSN_MODEL_DELETE: 'ssn-model-delete',
-  SSN_MODEL_READ_FILE: 'ssn-model-read-file',
-  SSN_MODEL_PROGRESS: 'ssn-model-progress'
+  ...ExtensionIpcChannels,
 }
 
 const DBActions = {
@@ -181,6 +182,7 @@ const KeyboardShortcuts = {
       SPONSOR_JUMP_HIGHLIGHT: 'ctrl+enter',
       SPONSOR_NEXT: 'alt+]',
       SPONSOR_PREV: 'alt+[',
+      ...ExtensionPlayerShortcuts,
     },
     PLAYBACK: {
       PLAY: 'k',
@@ -231,6 +233,7 @@ const PlayerIcons = {
   SKIP_PREVIOUS_FILLED: 'M220-280v-400q0-17 11.5-28.5T260-720q17 0 28.5 11.5T300-680v400q0 17-11.5 28.5T260-240q-17 0-28.5-11.5T220-280Zm458-1L430-447q-9-6-13.5-14.5T412-480q0-10 4.5-18.5T430-513l248-166q5-4 11-5t11-1q16 0 28 11t12 29v330q0 18-12 29t-28 11q-5 0-11-1t-11-5Z',
   DANMAKU_ON: 'M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160ZM200-560h440v-80H200v80ZM320-440h440v-80H320v80ZM200-320h320v-80H200v80ZM600-320h160v-80H600v80Z',
   DANMAKU_OFF: 'M792-80 80-792q-12-12-12-28t12-28q12-12 28-12t28 12l712 712q12 12 12 28t-12 28q-12 12-28 12t-28-12ZM80-680v440q0 33 23.5 56.5T160-160h440l-80-80H160v-360l-80-80Zm120 280h240v80H200v-80Zm80-400h520q33 0 56.5 23.5T880-720v440l-80-80v-360H360l-80-80Zm240 160h240v80H520v-80Z',
+  ...ExtensionPlayerIcons,
 }
 
 const UnsupportedPlayerActions = /** @type {const} */({

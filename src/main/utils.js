@@ -31,6 +31,7 @@ const ALLOWED_BILI_FETCH_SUFFIXES = [
   '.hdslb.com',
   '.bilivideo.com',
   '.bilivideo.cn',
+  '.bilivideo.net',
   '.akamaized.net',
   '.bsbsb.top',
   '.bsb.9612306.xyz',
@@ -93,6 +94,7 @@ export function parseAllowedBiliRedirectUrl(rawUrl) {
 const BILIBILI_MEDIA_CDN_EXACT_HOSTS = new Set([
   'bilivideo.com',
   'bilivideo.cn',
+  'bilivideo.net',
   'szbdyd.com',
   'mountaintoys.cn',
   'acgvideo.com',
@@ -101,6 +103,7 @@ const BILIBILI_MEDIA_CDN_EXACT_HOSTS = new Set([
 const BILIBILI_MEDIA_CDN_SUFFIXES = [
   '.bilivideo.com',
   '.bilivideo.cn',
+  '.bilivideo.net',
   '.szbdyd.com',
   '.mountaintoys.cn',
   '.acgvideo.com',
@@ -108,8 +111,8 @@ const BILIBILI_MEDIA_CDN_SUFFIXES = [
 
 /**
  * Returns true if the URL targets a Bilibili video/audio media CDN host
- * (e.g. `*.bilivideo.com`, `*.bilivideo.cn`, `*.szbdyd.com`, `*.mountaintoys.cn`,
- * `*.acgvideo.com`, or `*.akamaized.net` matching `/upos-` or `/upgcxcode/`).
+ * (e.g. `*.bilivideo.com`, `*.bilivideo.cn`, `*.bilivideo.net`, `*.szbdyd.com`,
+ * `*.mountaintoys.cn`, `*.acgvideo.com`, or `*.akamaized.net` matching `/upos-` or `/upgcxcode/`).
  * @param {string | URL} url
  * @returns {boolean}
  */
