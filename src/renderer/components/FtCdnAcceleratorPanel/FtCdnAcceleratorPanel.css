@@ -1,0 +1,334 @@
+.ftCdnAcceleratorPanel {
+  backdrop-filter: blur(10px);
+  background-color: var(--card-bg-color, rgb(22 24 29 / 94%));
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 48%);
+  color: var(--primary-text-color, #f1f3f5);
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  gap: 10px;
+  inline-size: 304px;
+  inset-block-end: 64px;
+  inset-inline-end: 16px;
+  max-inline-size: calc(100% - 32px);
+  padding-block: 12px;
+  padding-inline: 14px;
+  pointer-events: auto;
+  position: absolute;
+  user-select: text;
+  z-index: 4;
+}
+
+.cdnPanelHeader {
+  align-items: center;
+  border-block-end: 1px solid rgb(255 255 255 / 10%);
+  display: flex;
+  justify-content: space-between;
+  padding-block-end: 8px;
+}
+
+.cdnPanelTitleGroup {
+  align-items: center;
+  display: inline-flex;
+  gap: 7px;
+  min-inline-size: 0;
+}
+
+.cdnPanelIcon {
+  color: var(--primary-color, #00aeec);
+  flex-shrink: 0;
+}
+
+.cdnPanelTitle {
+  font-size: 14px;
+  font-weight: 700;
+  margin-block: 0;
+  margin-inline: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cdnModeBadge {
+  background-color: rgb(255 255 255 / 12%);
+  border-radius: 999px;
+  color: var(--secondary-text-color, #c8d0da);
+  font-size: 10px;
+  font-weight: 700;
+  padding-block: 2px;
+  padding-inline: 7px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.mode-auto {
+  background-color: rgb(0 174 236 / 18%);
+  color: var(--primary-color, #00aeec);
+}
+
+.mode-fixed {
+  background-color: rgb(255 171 0 / 18%);
+  color: #ffb300;
+}
+
+.cdnCloseButton {
+  align-items: center;
+  background-color: transparent;
+  block-size: 26px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--secondary-text-color, #adb5bd);
+  cursor: pointer;
+  display: inline-flex;
+  inline-size: 26px;
+  justify-content: center;
+  padding-block: 0;
+  padding-inline: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.cdnCloseButton:hover {
+  background-color: rgb(255 255 255 / 12%);
+  color: var(--primary-text-color, #fff);
+}
+
+.cdnCloseButton:focus-visible {
+  outline: 2px solid var(--primary-color, #00aeec);
+  outline-offset: 2px;
+}
+
+.cdnSection {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cdnSectionRow {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cdnLabel {
+  color: var(--secondary-text-color, #9aa4b2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cdnCacheBadge {
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding-block: 2px;
+  padding-inline: 7px;
+  text-transform: uppercase;
+}
+
+.cache-hit {
+  background-color: rgb(0 200 83 / 20%);
+  color: #2ecc71;
+}
+
+.cache-miss {
+  background-color: rgb(255 171 0 / 22%);
+  color: #ffbe3b;
+}
+
+.cache-unknown {
+  background-color: rgb(255 255 255 / 12%);
+  color: var(--secondary-text-color, #9aa4b2);
+}
+
+.cdnHostValue {
+  align-items: center;
+  background-color: rgb(255 255 255 / 6%);
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 8px;
+  display: flex;
+  gap: 7px;
+  padding-block: 6px;
+  padding-inline: 9px;
+}
+
+.cdnRowIcon {
+  color: var(--secondary-text-color, #9aa4b2);
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.cdnHostText {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cdnSpeedHeader {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cdnSpeedMetric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alignEnd {
+  align-items: flex-end;
+}
+
+.cdnSpeedValue {
+  color: var(--primary-color, #00aeec);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.cdnRequiredValue {
+  color: var(--primary-text-color, #e9ecef);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.cdnSparklineWrap {
+  background-color: rgb(0 0 0 / 24%);
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 8px;
+  overflow: hidden;
+  padding-block: 3px;
+  padding-inline: 4px;
+}
+
+.cdnSparkline {
+  block-size: 52px;
+  display: block;
+  inline-size: 100%;
+}
+
+.cdnSparklineStopTop {
+  stop-color: var(--primary-color, #00aeec);
+  stop-opacity: 0.35;
+}
+
+.cdnSparklineStopBottom {
+  stop-color: var(--primary-color, #00aeec);
+  stop-opacity: 0;
+}
+
+.cdnSparklineLine {
+  fill: none;
+  stroke: var(--primary-color, #00aeec);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.cdnSparklineDot {
+  fill: #fff;
+  stroke: var(--primary-color, #00aeec);
+  stroke-width: 2;
+}
+
+.cdnSwitchList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: none;
+  margin-block: 0;
+  margin-inline: 0;
+  padding-block: 0;
+  padding-inline: 0;
+}
+
+.cdnSwitchItem {
+  align-items: center;
+  background-color: rgb(255 255 255 / 5%);
+  border-radius: 6px;
+  display: flex;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  gap: 6px;
+  padding-block: 4px;
+  padding-inline: 7px;
+}
+
+.cdnSwitchIcon {
+  color: var(--primary-color, #00aeec);
+  flex-shrink: 0;
+  font-size: 10px;
+}
+
+.cdnSwitchText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cdnEmptySwitches {
+  color: var(--secondary-text-color, #9aa4b2);
+  font-size: 12px;
+  margin-block: 0;
+  margin-inline: 0;
+}
+
+.cdnPanelFooter {
+  display: flex;
+  padding-block-start: 4px;
+}
+
+.cdnTestButton {
+  align-items: center;
+  background-color: var(--primary-color, #00aeec);
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-with-main-color, #fff);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 7px;
+  inline-size: 100%;
+  justify-content: center;
+  padding-block: 8px;
+  padding-inline: 12px;
+  transition: filter 0.15s ease, opacity 0.15s ease;
+}
+
+.cdnTestButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.cdnTestButton:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.cdnTestButton:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.cdnPanelFade-enter-active,
+.cdnPanelFade-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.cdnPanelFade-enter-from,
+.cdnPanelFade-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+@media (prefers-reduced-transparency) {
+  .ftCdnAcceleratorPanel {
+    background-color: var(--card-bg-color, #16181d);
+  }
+}
