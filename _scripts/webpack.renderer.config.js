@@ -13,6 +13,46 @@ const {
 
 const isDevMode = process.env.NODE_ENV === 'development'
 
+const ORT_RUNTIME_FILES = [
+  'ort.jspi.bundle.min.mjs',
+  'ort.webgpu.bundle.min.mjs',
+  'ort-wasm-simd-threaded.jspi.mjs',
+  'ort-wasm-simd-threaded.jspi.wasm',
+]
+
+function getOrtCopyPatterns() {
+  try {
+    const ortDistDir = path.join(path.dirname(require.resolve('onnxruntime-web/package.json')), 'dist')
+    return [
+      {
+        context: ortDistDir,
+        from: ORT_RUNTIME_FILES,
+        to: 'static/ort',
+        info: { minimized: true }
+      }
+    ]
+  } catch {
+    return []
+  }
+}
+
+const rendererCopyPatterns = [
+  ...getOrtCopyPatterns(),
+  ...(isDevMode
+    ? []
+    : [
+        {
+          context: path.dirname(require.resolve('shaka-player/ui/locales/en.json')),
+          from: `{${SHAKA_LOCALES_TO_BE_BUNDLED.join(',')}}.json`,
+          to: 'static/shaka-player-locales',
+          transform: (input) => {
+            return JSON.stringify(JSON.parse(input.toString('utf-8')))
+          }
+        }
+      ]
+  )
+]
+
 const processLocalesPlugin = new ProcessLocalesPlugin({
   compress: !isDevMode,
   hotReload: isDevMode,
@@ -38,20 +78,8 @@ const config = {
     scriptType: 'text/javascript',
     path: path.join(__dirname, '../dist'),
     filename: '[name].js',
-    // Don't need to copy them in dev mode,
-    // as we configure WebpackDevServer to serve them
-    copy: isDevMode
-      ? undefined
-      : [
-          {
-            context: path.dirname(require.resolve('shaka-player/ui/locales/en.json')),
-            from: `{${SHAKA_LOCALES_TO_BE_BUNDLED.join(',')}}.json`,
-            to: 'static/shaka-player-locales',
-            transform: (input) => {
-              return JSON.stringify(JSON.parse(input.toString('utf-8')))
-            }
-          }
-        ]
+    // Copy ORT JSPI runtime assets in dev & prod; Shaka locales are served by WebpackDevServer in dev
+    copy: rendererCopyPatterns.length > 0 ? rendererCopyPatterns : undefined
   },
   module: {
     rules: [

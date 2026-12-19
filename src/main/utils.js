@@ -20,6 +20,10 @@ export function isFreeTubeUrl(url) {
 const ALLOWED_BILI_FETCH_EXACT_HOSTS = new Set([
   'bilibili.com',
   'bsbsb.top',
+  'bsb.prts.cc',
+  'bsb.mugendaimewtype.com',
+  'eo.bsb.9612306.xyz',
+  'bsb.0doo.dev',
 ])
 
 const ALLOWED_BILI_FETCH_SUFFIXES = [
@@ -29,6 +33,7 @@ const ALLOWED_BILI_FETCH_SUFFIXES = [
   '.bilivideo.cn',
   '.akamaized.net',
   '.bsbsb.top',
+  '.bsb.9612306.xyz',
 ]
 
 /**

@@ -13,6 +13,29 @@ const {
 
 const isDevMode = process.env.NODE_ENV === 'development'
 
+const ORT_RUNTIME_FILES = [
+  'ort.jspi.bundle.min.mjs',
+  'ort.webgpu.bundle.min.mjs',
+  'ort-wasm-simd-threaded.jspi.mjs',
+  'ort-wasm-simd-threaded.jspi.wasm',
+]
+
+function getOrtCopyPatterns() {
+  try {
+    const ortDistDir = path.join(path.dirname(require.resolve('onnxruntime-web/package.json')), 'dist')
+    return [
+      {
+        context: ortDistDir,
+        from: ORT_RUNTIME_FILES,
+        to: 'static/ort',
+        info: { minimized: true }
+      }
+    ]
+  } catch {
+    return []
+  }
+}
+
 /** @type {import('webpack').Configuration} */
 const config = {
   name: 'web',
@@ -29,6 +52,7 @@ const config = {
         from: 'static/pwabuilder-sw.js',
         to: '.'
       },
+      ...getOrtCopyPatterns(),
       ...(isDevMode
         ? []
         : [

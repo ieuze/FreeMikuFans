@@ -28,6 +28,7 @@ import contextMenu from 'electron-context-menu'
 
 import packageDetails from '../../package.json'
 import { handleOpenInExternalPlayer } from './externalPlayer'
+import { createSponsorSkipperModelManager } from './sponsorSkipperModel'
 import {
   isFreeTubeUrl,
   isBilibiliMediaCdnUrl,
@@ -917,7 +918,10 @@ function runApp() {
       case 'css':
         return 'text/css'
       case 'js':
+      case 'mjs':
         return 'text/javascript'
+      case 'wasm':
+        return 'application/wasm'
       case 'ttf':
         return 'font/ttf'
       case 'woff2':
@@ -1601,6 +1605,58 @@ function runApp() {
     }
 
     return null
+  })
+
+  const ssnModelManager = createSponsorSkipperModelManager({
+    app,
+    dialog,
+    net,
+    session,
+    getBundledDir: () => process.env.NODE_ENV === 'development'
+      ? path.join(__dirname, '../../static/sponsorskippernet')
+      : path.join(__dirname, 'static/sponsorskippernet'),
+    broadcastProgress: (progress) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed() && isFreeTubeUrl(window.webContents.getURL())) {
+          window.webContents.send(IpcChannels.SSN_MODEL_PROGRESS, progress)
+        }
+      }
+    },
+  })
+
+  ipcMain.handle(IpcChannels.SSN_MODEL_STATUS, async (event) => {
+    if (!isFreeTubeUrl(event.senderFrame.url)) {
+      return null
+    }
+    return await ssnModelManager.getStatus()
+  })
+
+  ipcMain.handle(IpcChannels.SSN_MODEL_DOWNLOAD, async (event, options) => {
+    if (!isFreeTubeUrl(event.senderFrame.url)) {
+      return { ok: false, error: 'Unauthorized caller' }
+    }
+    return await ssnModelManager.downloadModels(options)
+  })
+
+  ipcMain.handle(IpcChannels.SSN_MODEL_IMPORT, async (event, options) => {
+    if (!isFreeTubeUrl(event.senderFrame.url)) {
+      return { ok: false, error: 'Unauthorized caller' }
+    }
+    return await ssnModelManager.importModels(BrowserWindow.fromWebContents(event.sender), options)
+  })
+
+  ipcMain.handle(IpcChannels.SSN_MODEL_DELETE, async (event) => {
+    if (!isFreeTubeUrl(event.senderFrame.url)) {
+      return { ok: false, error: 'Unauthorized caller' }
+    }
+    return await ssnModelManager.deleteModels()
+  })
+
+  ipcMain.handle(IpcChannels.SSN_MODEL_READ_FILE, async (event, filename) => {
+    if (!isFreeTubeUrl(event.senderFrame.url)) {
+      return null
+    }
+    return await ssnModelManager.readFile(filename)
   })
 
   ipcMain.on(IpcChannels.ENABLE_PROXY, (event, url) => {

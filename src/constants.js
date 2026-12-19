@@ -45,7 +45,14 @@ const IpcChannels = {
   WRITE_TO_DEFAULT_FOLDER: 'write-to-default-folder',
 
   OPEN_IN_EXTERNAL_PLAYER: 'open-in-external-player',
-  OPEN_IN_EXTERNAL_PLAYER_RESULT: 'open-in-external-player-result'
+  OPEN_IN_EXTERNAL_PLAYER_RESULT: 'open-in-external-player-result',
+
+  SSN_MODEL_STATUS: 'ssn-model-status',
+  SSN_MODEL_DOWNLOAD: 'ssn-model-download',
+  SSN_MODEL_IMPORT: 'ssn-model-import',
+  SSN_MODEL_DELETE: 'ssn-model-delete',
+  SSN_MODEL_READ_FILE: 'ssn-model-read-file',
+  SSN_MODEL_PROGRESS: 'ssn-model-progress'
 }
 
 const DBActions = {
@@ -170,6 +177,10 @@ const KeyboardShortcuts = {
       DANMAKU: 'd',
       STATS: 'v',
       TAKE_SCREENSHOT: 'u',
+      SPONSOR_SKIP_PROMPT: 'enter',
+      SPONSOR_JUMP_HIGHLIGHT: 'ctrl+enter',
+      SPONSOR_NEXT: 'alt+]',
+      SPONSOR_PREV: 'alt+[',
     },
     PLAYBACK: {
       PLAY: 'k',
