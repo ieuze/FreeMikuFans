@@ -3,6 +3,7 @@ import allLocales from '../../../../static/locales/activeLocales.json'
 import { MAIN_PROFILE_ID, SyncEvents } from '../../../constants'
 import { DBSettingHandlers } from '../../../datastores/handlers/index'
 import { setUserSessdata } from '../../helpers/api/bilibili'
+import { DEFAULT_BSB_URL, isLegacyDeadBsbUrl, setConfiguredBsbUrl } from '../../helpers/sponsorblock.js'
 import { getSystemLocale, showToast } from '../../helpers/utils'
 
 /*
@@ -246,7 +247,7 @@ const state = {
   saveVideoHistoryWithLastViewedPlaylist: true,
   showFamilyFriendlyOnly: false,
   sponsorBlockShowSkippedToast: true,
-  sponsorBlockUrl: 'https://bsbsb.top',
+  sponsorBlockUrl: DEFAULT_BSB_URL,
   sponsorBlockSponsor: {
     color: 'Green',
     skip: 'autoSkip'
@@ -279,6 +280,40 @@ const state = {
     color: 'Purple',
     skip: 'doNothing'
   },
+  sponsorBlockPoiHighlight: {
+    color: 'Pink',
+    skip: 'promptToSkip'
+  },
+  sponsorBlockPadding: {
+    color: 'Amber',
+    skip: 'autoSkip'
+  },
+  sponsorBlockJumpscare: {
+    color: 'Red',
+    skip: 'mute'
+  },
+  sponsorBlockExclusiveAccess: {
+    color: 'Teal',
+    skip: 'showInSeekBar'
+  },
+  sponsorBlockAigc: {
+    color: 'DeepPurple',
+    skip: 'doNothing'
+  },
+  sponsorBlockSkipOnSeek: false,
+  sponsorBlockFastForwardSpeed: 4,
+  sponsorBlockVideoLabelMode: 'overlay',
+  useDanmakuFlashDrop: true,
+  danmakuFlashDropMode: 'promptToSkip',
+  hideCommentGoodsLinks: false,
+  uploaderIntroSkipRules: '[]',
+  useSponsorSkipperNet: false,
+  sponsorSkipperNetFallbackOnly: false,
+  sponsorSkipperNetBackend: 'auto',
+  sponsorSkipperNetThrottleMode: 'quiet',
+  sponsorSkipperNetSponsorThreshold: 0.85,
+  sponsorSkipperNetOtherThreshold: 0.65,
+  sponsorSkipperNetModelMirrorUrl: '',
   thumbnailPreference: '',
   blurThumbnails: false,
   useProxy: false,
@@ -317,6 +352,10 @@ const state = {
 const sideEffectHandlers = {
   bilibiliSessdata: (_, value) => {
     setUserSessdata(value)
+  },
+
+  sponsorBlockUrl: (_, value) => {
+    setConfiguredBsbUrl(value)
   },
 
   currentLocale: async (_, value) => {
@@ -478,13 +517,21 @@ const customActions = {
       const alreadyTriggeredSideEffects = []
 
       for (const { _id, value } of userSettings) {
+        let effectiveValue = value
+        if (_id === 'sponsorBlockUrl' && isLegacyDeadBsbUrl(value)) {
+          effectiveValue = DEFAULT_BSB_URL
+          DBSettingHandlers.upsert('sponsorBlockUrl', DEFAULT_BSB_URL).catch((err) => {
+            console.error(err)
+          })
+        }
+
         if (settingsWithSideEffects.includes(_id)) {
-          dispatch(defaultSideEffectsTriggerId(_id), value)
+          dispatch(defaultSideEffectsTriggerId(_id), effectiveValue)
           alreadyTriggeredSideEffects.push(_id)
         }
 
         if (mutationIds.includes(defaultMutationId(_id))) {
-          commit(defaultMutationId(_id), value)
+          commit(defaultMutationId(_id), effectiveValue)
         }
       }
 
@@ -503,13 +550,18 @@ const customActions = {
     if (process.env.IS_ELECTRON) {
       window.ftElectron.handleSyncSettings((event, data) => {
         switch (event) {
-          case SyncEvents.GENERAL.UPSERT:
+          case SyncEvents.GENERAL.UPSERT: {
+            const syncedValue = data._id === 'sponsorBlockUrl' && isLegacyDeadBsbUrl(data.value)
+              ? DEFAULT_BSB_URL
+              : data.value
+
             if (settingsWithSideEffects.includes(data._id)) {
-              dispatch(defaultSideEffectsTriggerId(data._id), data.value)
+              dispatch(defaultSideEffectsTriggerId(data._id), syncedValue)
             }
 
-            commit(defaultMutationId(data._id), data.value)
+            commit(defaultMutationId(data._id), syncedValue)
             break
+          }
 
           default:
             console.error('settings: invalid sync event received')

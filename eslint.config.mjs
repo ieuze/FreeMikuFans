@@ -318,7 +318,7 @@ export default defineConfig([
           img: ['alt'],
         },
 
-        ignoreText: ['-', '•', '/', 'YouTube', 'Invidious', 'FreeTube', 'Bilibili', 'FreeMikuFans', 'SESSDATA', 'BSB', 'BV'],
+        ignoreText: ['-', '•', '/', 'YouTube', 'Invidious', 'FreeTube', 'Bilibili', 'FreeMikuFans', 'SESSDATA', 'BSB', 'BV', 'BiliFlashDrop', 'SponsorSkipperNet', 'WebGPU', 'WASM', 'ONNX', 'AIGC', 'AI'],
       }],
 
       'vue/no-unused-emit-declarations': 'error',

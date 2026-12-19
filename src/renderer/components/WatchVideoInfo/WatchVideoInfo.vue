@@ -7,6 +7,23 @@
       >
         {{ title }}
       </h1>
+      <div
+        v-if="sponsorLabelText"
+        class="videoBadges"
+      >
+        <span
+          class="sponsorCategoryPill"
+          :class="sponsorLabelColorClass"
+          :title="t('Video.Full Video Label Tooltip', { category: sponsorLabelText })"
+          data-sponsor-video-label="true"
+        >
+          <FontAwesomeIcon
+            :icon="['fas', 'tag']"
+            aria-hidden="true"
+          />
+          <span>{{ sponsorLabelText }}</span>
+        </span>
+      </div>
     </div>
     <div class="videoMetrics">
       <div class="datePublishedAndViewCount">
@@ -170,6 +187,7 @@ import FtSubscribeButton from '../FtSubscribeButton/FtSubscribeButton.vue'
 import store from '../../store'
 
 import { resizeBiliImage } from '../../helpers/api/bilibili'
+import { translateSponsorBlockCategory } from '../../helpers/player/utils'
 import { formatNumber, showToast, getLocalesWithFallback } from '../../helpers/utils'
 
 const props = defineProps({
@@ -261,6 +279,10 @@ const props = defineProps({
   hasLegacyFormats: {
     type: Boolean,
     default: false
+  },
+  videoSponsorLabel: {
+    type: Object,
+    default: null
   },
 })
 
@@ -563,6 +585,65 @@ function removeFromQuickBookmarkPlaylist() {
 }
 
 const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
+
+const sponsorLabelCategory = computed(() => props.videoSponsorLabel?.category || '')
+
+const sponsorLabelText = computed(() => {
+  if (!sponsorLabelCategory.value) { return '' }
+  return translateSponsorBlockCategory(sponsorLabelCategory.value)
+})
+
+const sponsorLabelColorClass = computed(() => {
+  const raw = sponsorLabelCategory.value
+  if (!raw) { return '' }
+  const normalized = raw.startsWith('aigc') ? 'aigc' : raw
+  let color
+  switch (normalized) {
+    case 'sponsor':
+      color = store.getters.getSponsorBlockSponsor?.color || 'Green'
+      break
+    case 'selfpromo':
+      color = store.getters.getSponsorBlockSelfPromo?.color || 'Yellow'
+      break
+    case 'interaction':
+      color = store.getters.getSponsorBlockInteraction?.color || 'Pink'
+      break
+    case 'intro':
+      color = store.getters.getSponsorBlockIntro?.color || 'Cyan'
+      break
+    case 'outro':
+      color = store.getters.getSponsorBlockOutro?.color || 'Blue'
+      break
+    case 'preview':
+    case 'recap':
+      color = store.getters.getSponsorBlockRecap?.color || 'Indigo'
+      break
+    case 'music_offtopic':
+      color = store.getters.getSponsorBlockMusicOffTopic?.color || 'Orange'
+      break
+    case 'filler':
+      color = store.getters.getSponsorBlockFiller?.color || 'Purple'
+      break
+    case 'poi_highlight':
+      color = store.getters.getSponsorBlockPoiHighlight?.color || 'Pink'
+      break
+    case 'padding':
+      color = store.getters.getSponsorBlockPadding?.color || 'Purple'
+      break
+    case 'jumpscare':
+      color = store.getters.getSponsorBlockJumpscare?.color || 'Red'
+      break
+    case 'exclusive_access':
+      color = store.getters.getSponsorBlockExclusiveAccess?.color || 'Teal'
+      break
+    case 'aigc':
+      color = store.getters.getSponsorBlockAigc?.color || 'DeepPurple'
+      break
+    default:
+      color = 'Green'
+  }
+  return `main${color}`
+})
 </script>
 
 <style scoped src="./WatchVideoInfo.css" />
@@ -580,6 +661,21 @@ const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
   align-items: center;
   display: inline-flex;
   gap: 4px;
+  white-space: nowrap;
+}
+
+.sponsorCategoryPill {
+  align-items: center;
+  background-color: var(--primary-color, var(--accent-color));
+  border-radius: 999px;
+  color: var(--text-with-main-color, #fff);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 5px;
+  line-height: 1.4;
+  padding-block: 2px;
+  padding-inline: 10px;
   white-space: nowrap;
 }
 </style>

@@ -1548,6 +1548,66 @@ function orderStreamUrls(stream) {
   return rankBiliCdnUrls(raw)
 }
 
+/**
+ * Pick the lowest-bitrate DASH audio stream (`30216` preferred, ranked via `rankBiliCdnUrls`)
+ * for local SponsorSkipperNet audio scanning without extra API calls.
+ * @param {any} dash
+ * @returns {{
+ *   id: number,
+ *   urls: string[],
+ *   initRange: string,
+ *   indexRange: string,
+ *   bandwidth: number,
+ *   mimeType: string,
+ *   codecs: string
+ * } | null}
+ */
+export function selectAudioScanStream(dash) {
+  const rawAudios = Array.isArray(dash?.audio) ? dash.audio : []
+  if (rawAudios.length === 0) {
+    return null
+  }
+
+  const candidates = []
+  for (const stream of rawAudios) {
+    if (!stream || typeof stream !== 'object') {
+      continue
+    }
+    const urls = orderStreamUrls(stream)
+    const segmentBase = getSegmentBaseInfo(stream)
+    if (urls.length === 0 || !segmentBase) {
+      continue
+    }
+    candidates.push({
+      id: Number(stream.id) || 0,
+      urls,
+      initRange: segmentBase.initRange,
+      indexRange: segmentBase.indexRange,
+      bandwidth: Number(stream.bandwidth) || 0,
+      mimeType: stream.mimeType || stream.mime_type || 'audio/mp4',
+      codecs: stream.codecs || ''
+    })
+  }
+
+  if (candidates.length === 0) {
+    return null
+  }
+
+  const preferred30216 = candidates.find(item => item.id === 30216)
+  if (preferred30216) {
+    return preferred30216
+  }
+
+  const aacCandidates = candidates.filter(item => item.codecs.toLowerCase().startsWith('mp4a'))
+  const pool = aacCandidates.length > 0 ? aacCandidates : candidates
+  pool.sort((a, b) => {
+    const bwA = a.bandwidth > 0 ? a.bandwidth : Infinity
+    const bwB = b.bandwidth > 0 ? b.bandwidth : Infinity
+    return bwA - bwB
+  })
+  return pool[0]
+}
+
 function extractDeadlineFromUrl(url) {
   if (!url) return null
   try {
@@ -1835,6 +1895,7 @@ export async function getBilibiliVideoInfo(bvid, page = 1) {
     pages,
     ugcSeason,
     dash: playData?.dash || null,
+    audioScanStream: selectAudioScanStream(playData?.dash),
     durl: normalizedDurl,
     acceptQuality: playData?.accept_quality || [],
     acceptDescription: playData?.accept_description || [],
@@ -3040,6 +3101,47 @@ export async function getBilibiliSeriesPlaylist(mid, seriesId, page = 1) {
 
 // ---- Comments & Paginated Replies (CRITICAL ZERO-COOKIE RULE) ----
 
+const COMMENT_GOODS_URL_RE = /mall\.bilibili\.com|taobao\.com|tmall\.com|jd\.com|pinduoduo\.com|b23\.tv\/mall/i
+
+/**
+ * Detect whether a Bilibili comment contains a commercial goods link in `content.jump_url`.
+ * Explicitly returns `false` for regular blue search-word links (`extra.is_word_search === true`).
+ * @param {any} item
+ * @returns {boolean}
+ */
+export function detectCommentGoodsLink(item) {
+  const jumpUrl = item?.content?.jump_url
+  if (!jumpUrl || typeof jumpUrl !== 'object') {
+    return false
+  }
+
+  const entries = Array.isArray(jumpUrl) ? jumpUrl : Object.values(jumpUrl)
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') {
+      continue
+    }
+    const extra = entry.extra && typeof entry.extra === 'object' ? entry.extra : {}
+    if (extra.is_word_search === true) {
+      continue
+    }
+    if (
+      Boolean(entry.goods_item_id || extra.goods_item_id) ||
+      Number(entry.goods_show_type || extra.goods_show_type) > 0 ||
+      Number(entry.goods_cm_control || extra.goods_cm_control) > 0
+    ) {
+      return true
+    }
+    const urls = [entry.pc_url, entry.url, entry.app_url_schema]
+    for (const candidateUrl of urls) {
+      if (typeof candidateUrl === 'string' && COMMENT_GOODS_URL_RE.test(candidateUrl)) {
+        return true
+      }
+    }
+  }
+
+  return false
+}
+
 function normalizeBilibiliComment(r, { isPinned = false, upperMid = null, fallbackOid = '' } = {}) {
   const id = String(r.rpid_str || r.rpid || '')
   const authorId = String(r.member?.mid || '')
@@ -3056,6 +3158,7 @@ function normalizeBilibiliComment(r, { isPinned = false, upperMid = null, fallba
     authorId,
     authorThumb: avatar,
     text,
+    hasGoodsLink: detectCommentGoodsLink(r),
     pictures: (Array.isArray(r.content?.pictures) ? r.content.pictures : []).map(p => ({
       src: fixUrl(p.img_src),
       width: Number(p.img_width) || 0,

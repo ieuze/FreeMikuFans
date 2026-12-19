@@ -32,6 +32,7 @@ import {
   getBilibiliVideoInfo,
 } from '../../helpers/api/bilibili'
 import { sortCaptions } from '../../helpers/player/utils'
+import { fetchBsbVideoLabel } from '../../helpers/sponsorblock'
 
 const MANIFEST_TYPE_DASH = 'application/dash+xml'
 const DANMAKU_SEGMENT_SECONDS = 360
@@ -107,6 +108,8 @@ export default defineComponent({
       /** @type {string|null} */
       manifestSrc: null,
       manifestMimeType: MANIFEST_TYPE_DASH,
+      audioScanStream: null,
+      videoSponsorLabel: null,
       legacyFormats: [],
       captions: [],
       danmakuItems: Object.freeze([]),
@@ -401,6 +404,8 @@ export default defineComponent({
       this.videoStoryboardSrc = ''
       this.manifestSrc = null
       this.manifestMimeType = MANIFEST_TYPE_DASH
+      this.audioScanStream = null
+      this.videoSponsorLabel = null
       this.legacyFormats = []
       this.captions = []
       this.danmakuItems = Object.freeze([])
@@ -497,6 +502,7 @@ export default defineComponent({
         this.videoId = videoInfo.videoId || this.videoId
         this.videoAid = videoInfo.aid ?? null
         this.videoCid = videoInfo.cid ?? null
+        this.audioScanStream = videoInfo.audioScanStream ?? null
         this.currentPage = videoInfo.page || this.currentPage
 
         this.videoTitle = videoInfo.title || ''
@@ -740,6 +746,25 @@ export default defineComponent({
       // Immediate: Initial Danmaku segment 1
       if (aid && cid) {
         this.loadDanmakuSegment(generation, aid, cid, 1)
+      }
+
+      // Immediate (non-blocking): Full-video SponsorBlock / BiliFlashDrop label
+      if (
+        this.$store.getters.getUseSponsorBlock &&
+        this.$store.getters.getSponsorBlockVideoLabelMode !== 'disabled' &&
+        bvid
+      ) {
+        fetchBsbVideoLabel(bvid, {
+          baseUrl: this.$store.getters.getSponsorBlockUrl || undefined,
+          cid,
+        })
+          .then((label) => {
+            if (generation !== this.loadGeneration) { return }
+            this.videoSponsorLabel = label || null
+          })
+          .catch((err) => {
+            console.warn('Failed to fetch BSB video label:', err)
+          })
       }
 
       // Deferred until player loaded (or 350ms max) so secondary feeds & storyboard

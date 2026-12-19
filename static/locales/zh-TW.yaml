@@ -587,14 +587,79 @@ Settings:
     Proxy Password: 代理伺服器密碼
   SponsorBlock Settings:
     Notify when sponsor segment is skipped: 當贊助商片段被跳過時通知
-    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': SponsorBlock API 網址（預設為 https://sponsor.ajay.app）
+    BilibiliSponsorBlock Description: 'Re:BilibiliSponsorBlock / BiliFlashDrop (bsb.prts.cc) 可自動略過或提示略過 Bilibili 影片中的業配、片頭片尾及彈幕空降片段。'
+    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': 'SponsorBlock API 網址（預設為 https://bsb.prts.cc）'
+    'SponsorBlock API Url (Default is https://bsbsb.top)': 'SponsorBlock API 網址（預設為 https://bsb.prts.cc）'
+    'SponsorBlock API Url (Default is https://bsb.prts.cc)': 'SponsorBlock API 網址（預設為 https://bsb.prts.cc）'
+    Reset API Url: 重設為預設值
     Enable SponsorBlock: 啟用 SponsorBlock
     SponsorBlock Settings: SponsorBlock
+    Skip On Seek: 手動拖曳進度列進入片段時也自動略過
+    Fast Forward Speed: 倍速快轉速率
+    Categories Title: 片段分類規則
+    Video Label Mode:
+      Label: 全片標籤顯示方式
+      Disabled: 停用
+      Overlay: 顯示角標
+      Blur: 模糊封面並顯示角標
+    Danmaku FlashDrop:
+      Section Title: 彈幕空降
+      Enable: 啟用彈幕空降偵測
+      Mode: 彈幕空降行為
+    Hide Comment Goods Links: 摺疊包含商業帶貨連結的留言
+    Uploader Intro Rules:
+      Section Title: 指定 UP 主片頭略過
+      Mid Placeholder: UP 主 UID（純數字 mid）
+      Seconds Placeholder: 片頭時長（秒）
+      Add Rule: 新增規則
+      Remove Rule: 移除
+      Enable Rule: 啟用
+      Empty: 尚未設定 UP 主片頭略過規則。
+      Invalid Input: 請輸入有效的純數字 UID 與大於 0 的秒數。
+      Rule Summary: 'UID {mid} — 略過前 {seconds} 秒'
+    SponsorSkipperNet:
+      Section Title: SponsorSkipperNet（本地離線 AI 音訊偵測）
+      Description: 完全在本地離線執行 ONNX 音訊推論模型，無需雲端介面或字幕，即可自動辨識新發布影片中的業配、自我推廣、互動與片頭片尾片段。
+      Enable: 啟用 SponsorSkipperNet 本地 AI 偵測
+      Fallback Only: 僅備援模式（僅在 BSB 無資料時執行本地 AI）
+      Compute Backend: 推論運算後端
+      Backend Auto: 自動（優先 WebGPU，回退 CPU）
+      Backend WebGPU: WebGPU
+      Backend WASM: CPU (WASM)
+      Scan Throttle: 掃描速度 / 資源節流
+      Throttle Quiet: 安靜（最低資源佔用）
+      Throttle Balanced: 均衡
+      Throttle Fast: 快速（最快完成全片掃描）
+      Sponsor Threshold: 贊助/業配置信度門檻
+      Other Threshold: 其他分類置信度門檻
+      Model Manager: 離線模型管理
+      Status Installed: 已安裝
+      Status Not Installed: 未安裝
+      Status Checking: 偵測中...
+      Model Size Info: '模型大小：{size}'
+      Model Source Info: '來源：{source}'
+      Custom Mirror Placeholder: 選填：自訂模型鏡像 URL（https://...）
+      Download Model: 下載離線模型（約 35 MB）
+      Downloading: 下載中...
+      Verifying: 正在驗證 SHA-256...
+      Extracting: 正在解壓縮模型檔案...
+      Import Local Zip: 匯入本地 ZIP / 資料夾
+      Delete Model: 刪除模型
+      Clear Scan Cache: 清除掃描快取
+      Download Success: SponsorSkipperNet 離線模型安裝成功
+      Download Failed: '模型下載失敗：{error}'
+      Import Success: SponsorSkipperNet 離線模型匯入成功
+      Import Failed: '模型匯入失敗：{error}'
+      Delete Success: 已刪除 SponsorSkipperNet 離線模型
+      Cache Cleared: 已清除 SponsorSkipperNet 掃描快取
+      Electron Only: 離線模型管理僅在桌面端應用程式中可用。
     Skip Options:
       Skip Option: 略過選項
       Auto Skip: 自動略過
-      Show In Seek Bar: 在進度列中顯示
       Prompt To Skip: 提示略過
+      Fast Forward: 倍速快轉
+      Mute: 靜音
+      Show In Seek Bar: 在進度列中顯示
       Do Nothing: 不要做任何事
     Category Color: 分類色彩
     UseDeArrowTitles: 使用 DeArrow 影片標題
@@ -777,15 +842,23 @@ Video:
   Video has been removed from your saved list: 影片已從您的播放清單移除
   Video has been saved: 影片已儲存
   Save Video: 儲存影片至播放清單
+  Full Video Label Tooltip: '全片標註：{category}'
   Sponsor Block category:
     music offtopic: 音樂離題
     interaction: 互動
     self-promotion: 自我推廣
-    outro: 其他
+    outro: 結尾部分
     intro: 介紹
     sponsor: 贊助商
     recap: 回顧
     filler: 填充
+    poi_highlight: 高能亮點
+    padding: 無用填充
+    jumpscare: 高能預警 / 突嚇
+    exclusive_access: 獨家 / 搶先體驗
+    aigc: AI 生成 (AIGC)
+    flash_drop: 彈幕空降
+    uploader_intro: UP 主片頭
   External Player:
     Unsupported Actions:
       looping playlists: 循環播放清單
@@ -835,6 +908,21 @@ Video:
     You appear to be offline: 您似乎已離線。
     Playback will resume automatically when your connection comes back: 當您的連線恢復時，將會自動繼續播放。
     Skipped segment: 已跳過 {segmentCategory} 段
+    Undo Skip: 復原
+    Skip Segment Prompt: '略過{segmentCategory}'
+    FlashDrop Jump Prompt: '空降至 {timestamp}'
+    Dismiss Prompt: 忽略
+    Jump to Highlight: '高能 {timestamp}'
+    Fast Forwarding Segment: '正在 {speed}x 倍速略過{segmentCategory}'
+    Muted Segment: '已靜音：{segmentCategory}'
+    SponsorSkipperNet Scanning: 'AI 音訊掃描中 ({percent}%)'
+    Source BSB: BSB
+    Source AI: AI
+    Source FlashDrop: 彈幕空降
+    Source UploaderIntro: 片頭規則
+    Jumped to segment: '已跳轉至{segmentCategory}'
+    No next segment: 後面沒有更多片段
+    No previous segment: 前面沒有更多片段
     Autoplay is on: 自動播放已開啟
     Autoplay is off: 自動播放已關閉
   IP block: YouTube 已封鎖您的 IP 位址，使其無法觀看影片；或者，這支影片可能包含涉及未成年人的內容，而 YouTube 會限制未登入帳號的使用者觀看此類內容。若這是 IP 封鎖，請嘗試切換至其他 VPN 或代理伺服器。
@@ -936,6 +1024,9 @@ Comments:
   Loading replies: 正在載入回覆⋯⋯
   Comments are turned off: 留言已關閉
   Show Replies: 顯示回覆
+  Commercial goods link hidden: 已摺疊商業帶貨連結留言
+  Show comment: 顯示
+  Hide comment: 收合
 Up Next: '觀看其他類似影片'
 
 # Toast Messages
@@ -1168,6 +1259,10 @@ KeyboardShortcutPrompt:
   End: 跳至影片結尾
   Skip to Next Video: 跳到播放清單中的下一部影片或下一部推薦影片
   Skip to Previous Video: 跳到播放清單中的上一部影片
+  Skip Prompt: 略過提示片段 / 彈幕空降
+  Jump to Highlight: 跳轉至高能亮點 (POI)
+  Next Sponsor Segment: 跳轉至下一個標註片段
+  Previous Sponsor Segment: 跳轉至上一個標註片段
 shortcutLabelSeparator: ｜
 Compact side navigation: 簡潔側邊導航
 Expand side navigation: 展開側邊導航

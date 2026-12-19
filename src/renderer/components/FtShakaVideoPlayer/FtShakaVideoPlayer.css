@@ -126,18 +126,119 @@
   bottom: max(15%, calc(46px + 2.5% + 3%)); /* 46px + 2.5% is the height of the controls */
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  align-items: center;
+  gap: 8px;
+  align-items: flex-end;
   pointer-events: none;
-  z-index: 3;
+  z-index: 4;
 }
 
-.skippedSegment {
-  margin-block: 0;
-  padding: 10px;
-  border-radius: 20px;
-  background-color: rgb(0 0 0 / 80%);
+.skippedSegment,
+.sponsorPromptCard,
+.sponsorPoiPill,
+.sponsorStatusBadge {
+  align-items: center;
+  background-color: rgb(0 0 0 / 82%);
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 12px;
   color: #fff;
+  display: inline-flex;
+  font-size: 13px;
+  gap: 8px;
+  margin-block: 0;
+  padding: 8px 12px;
+  pointer-events: auto;
+  backdrop-filter: blur(6px);
+}
+
+.sponsorStatusBadge {
+  pointer-events: none;
+}
+
+.sponsorStatusBadge.fastForward {
+  border-color: rgb(0 200 83 / 60%);
+}
+
+.sponsorStatusBadge.muted {
+  border-color: rgb(255 171 0 / 60%);
+}
+
+.sponsorSourceTag {
+  background-color: rgb(255 255 255 / 16%);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+.sponsorActionBtn,
+.sponsorDismissBtn {
+  align-items: center;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 999px;
+  color: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 5px;
+  padding: 4px 10px;
+  pointer-events: auto;
+  transition: background-color 0.15s ease;
+}
+
+.sponsorActionBtn {
+  background-color: var(--primary-color, #00c853);
+  border-color: transparent;
+  color: var(--text-with-main-color, #fff);
+}
+
+.sponsorActionBtn:hover {
+  filter: brightness(1.1);
+}
+
+.sponsorActionBtn.secondary {
+  background-color: rgb(255 255 255 / 14%);
+  border-color: rgb(255 255 255 / 30%);
+  color: #fff;
+}
+
+.sponsorActionBtn.secondary:hover {
+  background-color: rgb(255 255 255 / 24%);
+}
+
+.sponsorDismissBtn {
+  background-color: transparent;
+  padding: 4px 8px;
+}
+
+.sponsorDismissBtn:hover {
+  background-color: rgb(255 255 255 / 16%);
+}
+
+.sponsorPoiPill {
+  cursor: pointer;
+}
+
+.sponsorPoiPill:hover {
+  background-color: rgb(20 20 20 / 92%);
+}
+
+.ssnScanningBadge {
+  align-items: center;
+  background-color: rgb(0 0 0 / 65%);
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 999px;
+  color: #fff;
+  display: inline-flex;
+  font-size: 12px;
+  gap: 6px;
+  padding: 4px 10px;
+  pointer-events: none;
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  z-index: 3;
 }
 
 :deep(.markerContainer) {
@@ -152,6 +253,16 @@
 :deep(.sponsorBlockMarker) {
   background-color: var(--primary-color);
   mix-blend-mode: screen;
+}
+
+:deep(.sponsorBlockPoiMarker) {
+  border-radius: 2px;
+  box-shadow: 0 0 4px rgb(0 0 0 / 80%);
+  mix-blend-mode: normal;
+  opacity: 0.95;
+  transform: translateX(-50%);
+  width: 4px;
+  z-index: 2;
 }
 
 :deep(.chapterMarker) {
@@ -251,6 +362,10 @@
 @media (prefers-reduced-transparency) {
   :deep(.playerFullscreenTitleOverlay),
   .skippedSegment,
+  .sponsorPromptCard,
+  .sponsorPoiPill,
+  .sponsorStatusBadge,
+  .ssnScanningBadge,
   .stats {
     background-color: rgb(0 0 0 / 90%);
   }

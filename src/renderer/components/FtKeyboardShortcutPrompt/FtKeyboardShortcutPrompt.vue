@@ -148,6 +148,10 @@ const localizedShortcutNameToShortcutsMappings = computed(() => {
     [t('KeyboardShortcutPrompt.Volume Down'), ['VOLUME_DOWN']],
     [t('KeyboardShortcutPrompt.Take Screenshot'), ['TAKE_SCREENSHOT']],
     [t('KeyboardShortcutPrompt.Stats'), ['STATS']],
+    [t('KeyboardShortcutPrompt.Skip Prompt'), ['SPONSOR_SKIP_PROMPT']],
+    [t('KeyboardShortcutPrompt.Jump to Highlight'), ['SPONSOR_JUMP_HIGHLIGHT']],
+    [t('KeyboardShortcutPrompt.Next Sponsor Segment'), ['SPONSOR_NEXT']],
+    [t('KeyboardShortcutPrompt.Previous Sponsor Segment'), ['SPONSOR_PREV']],
 
     [t('KeyboardShortcutPrompt.Play'), ['PLAY']],
     [t('KeyboardShortcutPrompt.Large Rewind'), ['LARGE_REWIND']],

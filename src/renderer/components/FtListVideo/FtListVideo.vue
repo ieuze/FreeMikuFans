@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="cardRef"
     class="ft-list-video ft-list-item"
     :class="{
       list: effectiveListTypeIsList,
@@ -33,12 +34,28 @@
         <img
           :src="thumbnail"
           class="thumbnailImage"
-          :class="{ blur: blurThumbnails }"
+          :class="{ blur: blurThumbnails || shouldBlurForSponsorLabel }"
           decoding="async"
           loading="lazy"
           alt=""
         >
       </RouterLink>
+      <div
+        v-if="sponsorLabelText"
+        class="sponsorLabelBadge"
+        :class="[
+          sponsorLabelColorClass,
+          { belowWatched: addWatchedStyle }
+        ]"
+        :title="t('Video.Full Video Label Tooltip', { category: sponsorLabelText })"
+        data-sponsor-video-label="true"
+      >
+        <FontAwesomeIcon
+          :icon="['fas', 'tag']"
+          aria-hidden="true"
+        />
+        <span>{{ sponsorLabelText }}</span>
+      </div>
       <div
         v-if="isLive || isUpcoming || isStation || (displayDuration !== '' && displayDuration !== '0:00')"
         class="videoDuration"
@@ -291,7 +308,7 @@
 
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 
@@ -301,6 +318,8 @@ import { vSaferHtml } from '../../directives/vSaferHtml.js'
 import store from '../../store/index'
 
 import { fixUrl, resizeBiliImage } from '../../helpers/api/bilibili.js'
+import { translateSponsorBlockCategory } from '../../helpers/player/utils.js'
+import { fetchBsbVideoLabel } from '../../helpers/sponsorblock.js'
 import {
   copyToClipboard,
   formatDurationAsTimestamp,
@@ -490,8 +509,143 @@ const hiddenChannelsIdSet = computed(() => store.getters.getChannelsHiddenIdSet)
 /** @type {import('vue').ComputedRef<boolean>} */
 const useSponsorBlock = computed(() => store.getters.getUseSponsorBlock)
 
+/** @type {import('vue').ComputedRef<boolean>} */
+const useSponsorSkipperNet = computed(() => Boolean(store.getters.getUseSponsorSkipperNet))
+
+/** @type {import('vue').ComputedRef<string>} */
+const sponsorBlockVideoLabelMode = computed(() => store.getters.getSponsorBlockVideoLabelMode || 'overlay')
+
+/** @type {import('vue').ComputedRef<string>} */
+const sponsorBlockUrl = computed(() => store.getters.getSponsorBlockUrl || '')
+
 /** @type {import('vue').ComputedRef<any[]>} */
 const sponsorBlockExcludedChannels = computed(() => JSON.parse(store.getters.getSponsorBlockExcludedChannels))
+
+const cardRef = useTemplateRef('cardRef')
+const isCardVisible = ref(false)
+const videoSponsorLabel = ref(null)
+let sponsorLabelFetchGeneration = 0
+/** @type {IntersectionObserver | null} */
+let visibilityObserver = null
+
+const sponsorLabelText = computed(() => {
+  if (!useSponsorBlock.value || sponsorBlockVideoLabelMode.value === 'disabled') { return '' }
+  const category = videoSponsorLabel.value?.category
+  return category ? translateSponsorBlockCategory(category) : ''
+})
+
+const shouldBlurForSponsorLabel = computed(() => {
+  return sponsorBlockVideoLabelMode.value === 'blur' && Boolean(sponsorLabelText.value)
+})
+
+const sponsorLabelColorClass = computed(() => {
+  const raw = videoSponsorLabel.value?.category || ''
+  if (!raw) { return '' }
+  const normalized = raw.startsWith('aigc') ? 'aigc' : raw
+  let color
+  switch (normalized) {
+    case 'sponsor':
+      color = store.getters.getSponsorBlockSponsor?.color || 'Green'
+      break
+    case 'selfpromo':
+      color = store.getters.getSponsorBlockSelfPromo?.color || 'Yellow'
+      break
+    case 'interaction':
+      color = store.getters.getSponsorBlockInteraction?.color || 'Pink'
+      break
+    case 'intro':
+      color = store.getters.getSponsorBlockIntro?.color || 'Cyan'
+      break
+    case 'outro':
+      color = store.getters.getSponsorBlockOutro?.color || 'Blue'
+      break
+    case 'preview':
+    case 'recap':
+      color = store.getters.getSponsorBlockRecap?.color || 'Indigo'
+      break
+    case 'music_offtopic':
+      color = store.getters.getSponsorBlockMusicOffTopic?.color || 'Orange'
+      break
+    case 'filler':
+      color = store.getters.getSponsorBlockFiller?.color || 'Purple'
+      break
+    case 'poi_highlight':
+      color = store.getters.getSponsorBlockPoiHighlight?.color || 'Pink'
+      break
+    case 'padding':
+      color = store.getters.getSponsorBlockPadding?.color || 'Purple'
+      break
+    case 'jumpscare':
+      color = store.getters.getSponsorBlockJumpscare?.color || 'Red'
+      break
+    case 'exclusive_access':
+      color = store.getters.getSponsorBlockExclusiveAccess?.color || 'Teal'
+      break
+    case 'aigc':
+      color = store.getters.getSponsorBlockAigc?.color || 'DeepPurple'
+      break
+    default:
+      color = 'Green'
+  }
+  return `main${color}`
+})
+
+async function maybeLoadSponsorVideoLabel() {
+  const generation = ++sponsorLabelFetchGeneration
+  const videoId = id.value
+
+  if (
+    !isCardVisible.value ||
+    !useSponsorBlock.value ||
+    sponsorBlockVideoLabelMode.value === 'disabled' ||
+    !videoId ||
+    !/^BV1/i.test(videoId)
+  ) {
+    videoSponsorLabel.value = null
+    return
+  }
+
+  try {
+    const label = await fetchBsbVideoLabel(videoId, {
+      baseUrl: sponsorBlockUrl.value || undefined
+    })
+    if (generation !== sponsorLabelFetchGeneration) { return }
+    videoSponsorLabel.value = label || null
+  } catch {
+    if (generation !== sponsorLabelFetchGeneration) { return }
+    videoSponsorLabel.value = null
+  }
+}
+
+onMounted(() => {
+  if (typeof IntersectionObserver !== 'undefined' && cardRef.value) {
+    visibilityObserver = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        isCardVisible.value = true
+        visibilityObserver?.disconnect()
+        visibilityObserver = null
+      }
+    }, { rootMargin: '120px' })
+    visibilityObserver.observe(cardRef.value)
+  } else {
+    isCardVisible.value = true
+  }
+})
+
+onBeforeUnmount(() => {
+  sponsorLabelFetchGeneration++
+  if (visibilityObserver) {
+    visibilityObserver.disconnect()
+    visibilityObserver = null
+  }
+})
+
+watch(
+  [id, isCardVisible, useSponsorBlock, sponsorBlockVideoLabelMode, sponsorBlockUrl],
+  () => {
+    maybeLoadSponsorVideoLabel()
+  }
+)
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideSharingActions = computed(() => store.getters.getHideSharingActions)
@@ -561,7 +715,7 @@ const dropdownOptions = computed(() => {
       )
     }
 
-    if (useSponsorBlock.value) {
+    if (useSponsorBlock.value || useSponsorSkipperNet.value) {
       const isSponsorBlockChannelExcluded = sponsorBlockExcludedChannels.value.some(c => c.name === channelId.value)
 
       options.push(
@@ -1081,3 +1235,31 @@ watch(() => props.data, parseVideoData)
 </script>
 
 <style scoped src="./FtListVideo.scss" lang="scss" />
+<style scoped>
+.sponsorLabelBadge {
+  align-items: center;
+  background-color: var(--primary-color, var(--accent-color));
+  border-radius: 5px;
+  color: var(--text-with-main-color, #fff);
+  display: inline-flex;
+  font-size: 11px;
+  font-weight: 600;
+  gap: 4px;
+  grid-column: 1;
+  grid-row: 1;
+  line-height: 1.2;
+  margin-block-start: 4px;
+  margin-inline-start: 4px;
+  opacity: 0.92;
+  padding-block: 3px;
+  padding-inline: 6px;
+  place-self: flex-start start;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+}
+
+.sponsorLabelBadge.belowWatched {
+  margin-block-start: 26px;
+}
+</style>

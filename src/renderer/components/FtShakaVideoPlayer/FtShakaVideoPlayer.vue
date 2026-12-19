@@ -6,6 +6,8 @@
       fullWindow: fullWindowEnabled,
       sixteenByNine: forceAspectRatio && !fullWindowEnabled
     }"
+    :data-sponsor-segment-count="sponsorSegmentCount"
+    :data-sponsor-sources="activeSponsorSourcesAttr"
   >
     <!-- eslint-disable-next-line vuejs-accessibility/media-has-caption -->
     <video
@@ -20,6 +22,7 @@
       @pause="handlePause"
       @ended="handleEnded"
       @canplay="handleCanPlay"
+      @seeking="handleSeeking"
       @volumechange="updateVolume"
       @timeupdate="handleTimeupdate"
       @enterpictureinpicture="handleEnterPictureInPicture"
@@ -109,16 +112,136 @@
       </p>
     </div>
     <div
-      v-if="sponsorBlockShowSkippedToast && skippedSponsorBlockSegments.length > 0"
+      v-if="ssnScanStatusText"
+      class="ssnScanningBadge"
+      data-ssn-scanning="true"
+    >
+      <FontAwesomeIcon
+        :icon="['fas', 'microchip']"
+        aria-hidden="true"
+      />
+      <span>{{ ssnScanStatusText }}</span>
+    </div>
+    <div
+      v-if="showSponsorOverlayContainer"
       class="skippedSegmentsWrapper"
     >
-      <p
-        v-for="{ uuid, translatedCategory } in skippedSponsorBlockSegments"
-        :key="uuid"
-        class="skippedSegment"
+      <div
+        v-if="activeFastForwardBadgeText"
+        class="sponsorStatusBadge fastForward"
+        data-sponsor-fast-forward="true"
       >
-        {{ t('Video.Player.Skipped segment', { segmentCategory: translatedCategory }) }}
-      </p>
+        <FontAwesomeIcon
+          :icon="['fas', 'bolt']"
+          aria-hidden="true"
+        />
+        <span>{{ activeFastForwardBadgeText }}</span>
+      </div>
+      <div
+        v-if="activeMuteBadgeText"
+        class="sponsorStatusBadge muted"
+        data-sponsor-muted="true"
+      >
+        <FontAwesomeIcon
+          :icon="['fas', 'volume-mute']"
+          aria-hidden="true"
+        />
+        <span>{{ activeMuteBadgeText }}</span>
+      </div>
+      <div
+        v-if="activePromptDisplay"
+        class="sponsorPromptCard"
+        data-sponsor-prompt="true"
+      >
+        <FontAwesomeIcon
+          :icon="activePromptDisplay.isFlashDrop ? ['fas', 'bolt'] : ['fas', 'forward']"
+          aria-hidden="true"
+        />
+        <span
+          v-if="activePromptDisplay.sourceLabel"
+          class="sponsorSourceTag"
+        >
+          {{ activePromptDisplay.sourceLabel }}
+        </span>
+        <button
+          type="button"
+          class="sponsorActionBtn"
+          @click="handleAcceptSponsorPrompt"
+        >
+          {{ activePromptDisplay.buttonText }}
+        </button>
+        <button
+          type="button"
+          class="sponsorDismissBtn"
+          :title="t('Video.Player.Dismiss Prompt')"
+          :aria-label="t('Video.Player.Dismiss Prompt')"
+          @click="handleDismissSponsorPrompt"
+        >
+          <FontAwesomeIcon
+            :icon="['fas', 'xmark']"
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+      <div
+        v-if="activePoiDisplay"
+        class="sponsorPoiPill"
+        data-sponsor-poi-pill="true"
+      >
+        <button
+          type="button"
+          class="sponsorActionBtn secondary"
+          @click="handleJumpToPoi"
+        >
+          <FontAwesomeIcon
+            :icon="['fas', 'star']"
+            aria-hidden="true"
+          />
+          <span>{{ activePoiDisplay.label }}</span>
+        </button>
+        <button
+          type="button"
+          class="sponsorDismissBtn"
+          :title="t('Video.Player.Dismiss Prompt')"
+          :aria-label="t('Video.Player.Dismiss Prompt')"
+          @click="poiPillDismissed = true"
+        >
+          <FontAwesomeIcon
+            :icon="['fas', 'xmark']"
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+      <template v-if="sponsorBlockShowSkippedToast">
+        <div
+          v-for="item in skippedSponsorBlockSegments"
+          :key="item.uuid"
+          class="skippedSegment"
+          data-sponsor-skipped-toast="true"
+        >
+          <span
+            v-if="item.sourceLabel"
+            class="sponsorSourceTag"
+          >
+            {{ item.sourceLabel }}
+          </span>
+          <span>
+            {{ t('Video.Player.Skipped segment', { segmentCategory: item.translatedCategory }) }}
+          </span>
+          <button
+            type="button"
+            class="sponsorActionBtn secondary"
+            data-sponsor-undo-btn="true"
+            @click="handleUndoSponsorSkip(item.uuid)"
+          >
+            <FontAwesomeIcon
+              :icon="['fas', 'rotate-left']"
+              aria-hidden="true"
+            />
+            <span>{{ t('Video.Player.Undo Skip') }}</span>
+          </button>
+        </div>
+      </template>
     </div>
   </div>
 </template>
@@ -161,12 +284,22 @@ import {
 } from '../../helpers/player/utils.js'
 import {
   addKeyboardShortcutToActionTitle,
-  showToast,
-  writeFileWithPicker,
-  throttle,
-  removeFromArrayIfExists,
   copyToClipboard,
+  formatDurationAsTimestamp,
+  removeFromArrayIfExists,
+  showToast,
+  throttle,
+  writeFileWithPicker,
 } from '../../helpers/utils.js'
+import {
+  createSponsorRulesController,
+  mergeSegmentBuckets
+} from '../../helpers/sponsorRules.js'
+import {
+  buildUploaderIntroSegment,
+  extractFlashDropSegments
+} from '../../helpers/danmakuFlashDrop.js'
+import { scanVideoWithSponsorSkipperNet } from '../../helpers/sponsorskippernet/index.js'
 
 const props = defineProps({
   format: {
@@ -213,8 +346,20 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  videoAid: {
+    type: [Number, String],
+    default: null
+  },
   cid: {
     type: [Number, String],
+    default: null
+  },
+  videoLengthSeconds: {
+    type: Number,
+    default: 0
+  },
+  audioScanStream: {
+    type: Object,
     default: null
   },
   channelId: {
@@ -671,7 +816,12 @@ const videoSkipMouseScroll = computed(() => {
 
 /** @type {import('vue').ComputedRef<any[]>} */
 const sponsorBlockExcludedChannels = computed(() => {
-  return JSON.parse(store.getters.getSponsorBlockExcludedChannels)
+  try {
+    const parsed = JSON.parse(store.getters.getSponsorBlockExcludedChannels || '[]')
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */
@@ -679,9 +829,9 @@ const useSponsorBlock = computed(() => {
   return store.getters.getUseSponsorBlock
 })
 
-/** @type {import('vue').ComputedRef<boolean>} */
-const shouldSkipSponsorBlockSegmentsOnChannel = computed(() => {
-  return useSponsorBlock.value && !sponsorBlockExcludedChannels.value.some(c => c.name === props.channelId)
+/** @type {import('vue').ComputedRef<string>} */
+const sponsorBlockUrl = computed(() => {
+  return store.getters.getSponsorBlockUrl || ''
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */
@@ -689,209 +839,813 @@ const sponsorBlockShowSkippedToast = computed(() => {
   return store.getters.getSponsorBlockShowSkippedToast
 })
 
+/** @type {import('vue').ComputedRef<boolean>} */
+const sponsorBlockSkipOnSeek = computed(() => {
+  return Boolean(store.getters.getSponsorBlockSkipOnSeek)
+})
+
+/** @type {import('vue').ComputedRef<number>} */
+const sponsorBlockFastForwardSpeed = computed(() => {
+  const speed = Number(store.getters.getSponsorBlockFastForwardSpeed ?? 4)
+  return Number.isFinite(speed) && speed >= 1.1 ? speed : 4
+})
+
+/** @type {import('vue').ComputedRef<boolean>} */
+const useDanmakuFlashDrop = computed(() => {
+  return store.getters.getUseDanmakuFlashDrop ?? true
+})
+
+/** @type {import('vue').ComputedRef<string>} */
+const danmakuFlashDropMode = computed(() => {
+  return store.getters.getDanmakuFlashDropMode || 'promptToSkip'
+})
+
+/** @type {import('vue').ComputedRef<string>} */
+const uploaderIntroSkipRules = computed(() => {
+  return store.getters.getUploaderIntroSkipRules || '[]'
+})
+
+/** @type {import('vue').ComputedRef<boolean>} */
+const useSponsorSkipperNet = computed(() => {
+  return Boolean(store.getters.getUseSponsorSkipperNet)
+})
+
+/** @type {import('vue').ComputedRef<boolean>} */
+const sponsorSkipperNetFallbackOnly = computed(() => {
+  return Boolean(store.getters.getSponsorSkipperNetFallbackOnly)
+})
+
+/** @type {import('vue').ComputedRef<string>} */
+const sponsorSkipperNetBackend = computed(() => {
+  return store.getters.getSponsorSkipperNetBackend || 'auto'
+})
+
+/** @type {import('vue').ComputedRef<string>} */
+const sponsorSkipperNetThrottleMode = computed(() => {
+  return store.getters.getSponsorSkipperNetThrottleMode || 'quiet'
+})
+
+/** @type {import('vue').ComputedRef<number>} */
+const sponsorSkipperNetSponsorThreshold = computed(() => {
+  return Number(store.getters.getSponsorSkipperNetSponsorThreshold ?? 0.85)
+})
+
+/** @type {import('vue').ComputedRef<number>} */
+const sponsorSkipperNetOtherThreshold = computed(() => {
+  return Number(store.getters.getSponsorSkipperNetOtherThreshold ?? 0.65)
+})
+
+const isSponsorChannelExcluded = computed(() => {
+  if (!props.channelId) { return false }
+  const channelIdStr = String(props.channelId)
+  return sponsorBlockExcludedChannels.value.some((c) => String(c.name) === channelIdStr)
+})
+
+const ALL_SPONSOR_CATEGORIES = [
+  'sponsor',
+  'selfpromo',
+  'interaction',
+  'intro',
+  'outro',
+  'preview',
+  'music_offtopic',
+  'filler',
+  'poi_highlight',
+  'padding',
+  'jumpscare',
+  'exclusive_access',
+  'aigc'
+]
+
 const sponsorSkips = computed(() => {
-  // save some work when sponsorblock is disabled
-  if (!useSponsorBlock.value) {
-    return {}
+  if (!useSponsorBlock.value && !useSponsorSkipperNet.value) {
+    return { seekBar: [], categoryData: {} }
   }
 
-  /** @type {SponsorBlockCategory[]} */
-  const sponsorCategories = [
-    'sponsor',
-    'selfpromo',
-    'interaction',
-    'intro',
-    'outro',
-    'preview',
-    'music_offtopic',
-    'filler'
-  ]
-
-  /** @type {Set<SponsorBlockCategory>} */
-  const autoSkip = new Set()
-
-  /** @type {SponsorBlockCategory[]} */
+  /** @type {string[]} */
   const seekBar = []
 
-  /** @type {Set<SponsorBlockCategory>} */
-  const promptSkip = new Set()
-
   /**
-   * @type {{
-   *   [key in SponsorBlockCategory]: {
-   *     color: string,
-   *     skip: 'autoSkip' | 'promptToSkip' | 'showInSeekBar' | 'doNothing'
-   *   }
-   * }}
+   * @type {Record<string, {
+   *   color: string,
+   *   skip: 'autoSkip' | 'promptToSkip' | 'fastForward' | 'mute' | 'showInSeekBar' | 'doNothing'
+   * }>}
    */
   const categoryData = {}
 
-  sponsorCategories.forEach(x => {
-    let sponsorVal = {}
-    switch (x) {
+  for (const cat of ALL_SPONSOR_CATEGORIES) {
+    let sponsorVal = { color: 'Green', skip: 'doNothing' }
+    switch (cat) {
       case 'sponsor':
-        sponsorVal = store.getters.getSponsorBlockSponsor
+        sponsorVal = store.getters.getSponsorBlockSponsor || { color: 'Green', skip: 'autoSkip' }
         break
       case 'selfpromo':
-        sponsorVal = store.getters.getSponsorBlockSelfPromo
+        sponsorVal = store.getters.getSponsorBlockSelfPromo || { color: 'Yellow', skip: 'showInSeekBar' }
         break
       case 'interaction':
-        sponsorVal = store.getters.getSponsorBlockInteraction
+        sponsorVal = store.getters.getSponsorBlockInteraction || { color: 'Pink', skip: 'showInSeekBar' }
         break
       case 'intro':
-        sponsorVal = store.getters.getSponsorBlockIntro
+        sponsorVal = store.getters.getSponsorBlockIntro || { color: 'Cyan', skip: 'doNothing' }
         break
       case 'outro':
-        sponsorVal = store.getters.getSponsorBlockOutro
+        sponsorVal = store.getters.getSponsorBlockOutro || { color: 'Blue', skip: 'doNothing' }
         break
       case 'preview':
-        sponsorVal = store.getters.getSponsorBlockRecap
+        sponsorVal = store.getters.getSponsorBlockRecap || { color: 'Indigo', skip: 'doNothing' }
         break
       case 'music_offtopic':
-        sponsorVal = store.getters.getSponsorBlockMusicOffTopic
+        sponsorVal = store.getters.getSponsorBlockMusicOffTopic || { color: 'Orange', skip: 'doNothing' }
         break
       case 'filler':
-        sponsorVal = store.getters.getSponsorBlockFiller
+        sponsorVal = store.getters.getSponsorBlockFiller || { color: 'Purple', skip: 'doNothing' }
+        break
+      case 'poi_highlight':
+        sponsorVal = store.getters.getSponsorBlockPoiHighlight || { color: 'Pink', skip: 'promptToSkip' }
+        break
+      case 'padding':
+        sponsorVal = store.getters.getSponsorBlockPadding || { color: 'Amber', skip: 'autoSkip' }
+        break
+      case 'jumpscare':
+        sponsorVal = store.getters.getSponsorBlockJumpscare || { color: 'Red', skip: 'mute' }
+        break
+      case 'exclusive_access':
+        sponsorVal = store.getters.getSponsorBlockExclusiveAccess || { color: 'Teal', skip: 'showInSeekBar' }
+        break
+      case 'aigc':
+        sponsorVal = store.getters.getSponsorBlockAigc || { color: 'DeepPurple', skip: 'doNothing' }
         break
     }
 
     if (sponsorVal.skip !== 'doNothing') {
-      seekBar.push(x)
+      seekBar.push(cat)
     }
 
-    if (sponsorVal.skip === 'autoSkip') {
-      autoSkip.add(x)
-    }
+    categoryData[cat] = sponsorVal
+  }
 
-    if (sponsorVal.skip === 'promptToSkip') {
-      promptSkip.add(x)
-    }
+  // Alias 'recap' to 'preview' so both keys resolve cleanly
+  categoryData.recap = categoryData.preview
 
-    categoryData[x] = sponsorVal
-  })
-  return { autoSkip, seekBar, promptSkip, categoryData }
+  return { seekBar, categoryData }
 })
 
 // #endregion settings
 
-// #region SponsorBlock
+// #region SponsorBlock & Multi-Source Skip Engine
 
-/**
- * @type {{
- *   uuid: string
- *   category: SponsorBlockCategory
- *   startTime: number,
- *   endTime: number
- * }[]}
- */
-let sponsorBlockSegments = []
+const SPONSOR_SOURCE_ORDER = ['bsb', 'sponsorSkipper', 'flashDrop', 'uploaderIntro']
+
+const segmentBuckets = {
+  bsb: [],
+  sponsorSkipper: [],
+  flashDrop: [],
+  uploaderIntro: []
+}
+
+const mergedSponsorSegments = shallowRef([])
 let sponsorBlockAverageVideoDuration = 0
+let sponsorRunGeneration = 0
+/** @type {AbortController | null} */
+let ssnAbortController = null
+let isProgrammaticSponsorSeek = false
+let isProgrammaticSponsorRate = false
+let isProgrammaticSponsorMute = false
+
+const poiPillDismissed = ref(false)
+const ssnScanProgress = ref(null)
+
+const sponsorUiState = reactive({
+  activePrompt: null,
+  activeFastForward: null,
+  activeMute: null,
+  activePoi: null,
+  lastSkipped: null,
+  skippedHistory: [],
+  inReviewUuids: []
+})
 
 /**
- * @type {import('vue').Ref<{uuid: string, translatedCategory: string, timeoutId: number}[]>}
+ * @type {import('vue').Ref<{
+ *   uuid: string,
+ *   translatedCategory: string,
+ *   sourceLabel: string,
+ *   timeoutId: number
+ * }[]>}
  */
 const skippedSponsorBlockSegments = ref([])
 
-async function setupSponsorBlock() {
-  let segments, averageDuration
+const sponsorSegmentCount = computed(() => mergedSponsorSegments.value.length)
 
-  try {
-    ({ segments, averageDuration } = await getSponsorBlockSegments(
-      props.videoId,
-      sponsorSkips.value.seekBar,
-      props.cid
-    ))
-  } catch (e) {
-    console.error(e)
-    segments = []
+const activeSponsorSourcesAttr = computed(() => {
+  const present = new Set()
+  for (const seg of mergedSponsorSegments.value) {
+    if (seg?.source) {
+      present.add(seg.source)
+    }
   }
+  return SPONSOR_SOURCE_ORDER.filter((src) => present.has(src)).join(',')
+})
 
-  // check if the component is already getting destroyed
-  if (!ui || !player) {
-    return
-  }
+/**
+ * @param {string | undefined} category
+ * @returns {{ color: string, skip: string } | null}
+ */
+function getSponsorCategoryConfig(category) {
+  if (!category) { return null }
+  const normalized = category.startsWith('aigc') ? 'aigc' : category
+  return sponsorSkips.value.categoryData?.[normalized] || null
+}
 
-  if (segments.length > 0) {
-    sponsorBlockSegments = segments
-    sponsorBlockAverageVideoDuration = averageDuration
-
-    createSponsorBlockMarkers(averageDuration)
+/**
+ * @param {string | undefined} source
+ * @returns {string}
+ */
+function formatSponsorSourceLabel(source) {
+  switch (source) {
+    case 'bsb':
+      return t('Video.Player.Source BSB')
+    case 'sponsorSkipper':
+      return t('Video.Player.Source AI')
+    case 'flashDrop':
+      return t('Video.Player.Source FlashDrop')
+    case 'uploaderIntro':
+      return t('Video.Player.Source UploaderIntro')
+    default:
+      return ''
   }
 }
 
 /**
- * @param {number} currentTime
+ * @returns {number}
  */
-function skipSponsorBlockSegments(currentTime) {
-  if (!shouldSkipSponsorBlockSegmentsOnChannel.value) {
-    return
-  }
-
-  const { autoSkip } = sponsorSkips.value
-
-  if (autoSkip.size === 0) {
-    return
-  }
-
-  const video_ = video.value
-
-  let newTime = 0
-  const skippedSegments = []
-
-  sponsorBlockSegments.forEach(segment => {
-    if (autoSkip.has(segment.category) && currentTime < segment.endTime &&
-      (segment.startTime <= currentTime ||
-        (newTime > 0 && (segment.startTime < newTime || segment.startTime - newTime <= 0.150) && segment.endTime > newTime))) {
-      newTime = segment.endTime
-      skippedSegments.push(segment)
+function getEffectiveVideoDuration() {
+  if (hasLoaded.value && player) {
+    const seekRange = player.seekRange()
+    const rangeDuration = seekRange.end - seekRange.start
+    if (Number.isFinite(rangeDuration) && rangeDuration > 0) {
+      return rangeDuration
     }
-  })
-
-  if (newTime === 0 || video_.ended) {
-    return
   }
 
-  const videoEnd = player.seekRange().end
-
-  if (Math.abs(videoEnd - currentTime) < 1 || video_.ended) {
-    return
+  const videoDuration = video.value?.duration
+  if (Number.isFinite(videoDuration) && videoDuration > 0) {
+    return videoDuration
   }
 
-  if (newTime > videoEnd || Math.abs(videoEnd - newTime) < 1) {
-    newTime = videoEnd
+  if (Number.isFinite(props.videoLengthSeconds) && props.videoLengthSeconds > 0) {
+    return props.videoLengthSeconds
   }
 
-  video_.currentTime = newTime
+  return sponsorBlockAverageVideoDuration > 0 ? sponsorBlockAverageVideoDuration : 0
+}
 
-  if (sponsorBlockShowSkippedToast.value) {
-    skippedSegments.forEach(({ uuid, category }) => {
-      const existingSkip = skippedSponsorBlockSegments.value.find(skipped => skipped.uuid === uuid)
-      if (existingSkip) {
-        clearTimeout(existingSkip.timeoutId)
+/**
+ * @param {object} segment
+ * @returns {object | null}
+ */
+function applyCategoryConfigToSegment(segment) {
+  if (!segment) { return null }
 
-        existingSkip.timeoutId = setTimeout(() => {
-          const index = skippedSponsorBlockSegments.value.findIndex(skipped => skipped.uuid === uuid)
-          if (index !== -1) {
-            skippedSponsorBlockSegments.value.splice(index, 1)
-          }
-        }, 2000)
-      } else {
-        skippedSponsorBlockSegments.value.push({
-          uuid,
-          translatedCategory: translateSponsorBlockCategory(category),
-          timeoutId: setTimeout(() => {
-            const index = skippedSponsorBlockSegments.value.findIndex(skipped => skipped.uuid === uuid)
-            if (index !== -1) {
-              skippedSponsorBlockSegments.value.splice(index, 1)
-            }
-          }, 2000)
-        })
-      }
-    })
+  if (segment.source === 'bsb' || segment.source === 'sponsorSkipper') {
+    const cfg = getSponsorCategoryConfig(segment.categoryKey || segment.category)
+    if (!cfg || cfg.skip === 'doNothing') {
+      return null
+    }
+    return {
+      ...segment,
+      skipMode: cfg.skip,
+      color: cfg.color || 'Green'
+    }
+  }
+
+  if (segment.source === 'flashDrop') {
+    if (!useDanmakuFlashDrop.value) { return null }
+    return {
+      ...segment,
+      skipMode: segment.skipMode || danmakuFlashDropMode.value,
+      color: segment.color || 'Pink'
+    }
+  }
+
+  if (segment.source === 'uploaderIntro') {
+    return {
+      ...segment,
+      skipMode: segment.skipMode || 'autoSkip',
+      color: segment.color || 'Cyan'
+    }
+  }
+
+  return segment
+}
+
+/**
+ * @param {object} uiState
+ */
+function syncSponsorUiState(uiState) {
+  if (!uiState) { return }
+  sponsorUiState.activePrompt = uiState.activePrompt ?? null
+  sponsorUiState.activeFastForward = uiState.activeFastForward ?? null
+  sponsorUiState.activeMute = uiState.activeMute ?? null
+  sponsorUiState.activePoi = uiState.activePoi ?? null
+  sponsorUiState.lastSkipped = uiState.lastSkipped ?? null
+  sponsorUiState.skippedHistory = Array.isArray(uiState.skippedHistory) ? uiState.skippedHistory : []
+  sponsorUiState.inReviewUuids = Array.isArray(uiState.inReviewUuids) ? uiState.inReviewUuids : []
+}
+
+/**
+ * @param {string} uuid
+ */
+function removeSkippedToast(uuid) {
+  const index = skippedSponsorBlockSegments.value.findIndex((item) => item.uuid === uuid)
+  if (index !== -1) {
+    clearTimeout(skippedSponsorBlockSegments.value[index].timeoutId)
+    skippedSponsorBlockSegments.value.splice(index, 1)
   }
 }
 
-// #endregion SponsorBlock
+/**
+ * @param {object[]} segments
+ */
+function pushSkippedToasts(segments) {
+  if (!sponsorBlockShowSkippedToast.value || !Array.isArray(segments) || segments.length === 0) {
+    return
+  }
+
+  for (const segment of segments) {
+    const uuid = segment?.uuid
+    if (!uuid) { continue }
+
+    const existing = skippedSponsorBlockSegments.value.find((item) => item.uuid === uuid)
+    if (existing) {
+      clearTimeout(existing.timeoutId)
+      existing.timeoutId = setTimeout(() => {
+        removeSkippedToast(uuid)
+      }, 6000)
+    } else {
+      skippedSponsorBlockSegments.value.push({
+        uuid,
+        translatedCategory: translateSponsorBlockCategory(segment.category),
+        sourceLabel: formatSponsorSourceLabel(segment.source),
+        timeoutId: setTimeout(() => {
+          removeSkippedToast(uuid)
+        }, 6000)
+      })
+    }
+  }
+}
+
+const sponsorController = createSponsorRulesController({
+  onSeek(toTime) {
+    const video_ = video.value
+    if (!video_ || !player || !canSeek()) { return }
+    const seekRange = player.seekRange()
+    let clamped = Number(toTime)
+    if (!Number.isFinite(clamped)) { return }
+    if (clamped < seekRange.start) {
+      clamped = seekRange.start
+    } else if (clamped > seekRange.end) {
+      clamped = seekRange.end
+    }
+    isProgrammaticSponsorSeek = true
+    video_.currentTime = clamped
+    queueMicrotask(() => {
+      isProgrammaticSponsorSeek = false
+    })
+  },
+  onSetPlaybackRate(rate) {
+    const video_ = video.value
+    if (!video_) { return }
+    const numericRate = Number(rate)
+    if (!Number.isFinite(numericRate) || numericRate <= 0) { return }
+    isProgrammaticSponsorRate = true
+    if (player && Math.abs(numericRate - defaultPlaybackRate.value) < 0.001) {
+      player.cancelTrickPlay()
+    }
+    video_.playbackRate = numericRate
+    queueMicrotask(() => {
+      isProgrammaticSponsorRate = false
+    })
+  },
+  onSetMuted(muted) {
+    const video_ = video.value
+    if (!video_) { return }
+    isProgrammaticSponsorMute = true
+    video_.muted = Boolean(muted)
+    queueMicrotask(() => {
+      isProgrammaticSponsorMute = false
+    })
+  },
+  onStateChange(uiState) {
+    syncSponsorUiState(uiState)
+  },
+  onAutoSkipped({ segments }) {
+    pushSkippedToasts(segments)
+  },
+  getDuration: () => getEffectiveVideoDuration(),
+  getPlaybackRate: () => video.value?.playbackRate ?? defaultPlaybackRate.value,
+  getMuted: () => Boolean(video.value?.muted)
+})
+
+function syncSponsorControllerConfig() {
+  sponsorController.setConfig({
+    skipOnSeek: sponsorBlockSkipOnSeek.value,
+    fastForwardSpeed: sponsorBlockFastForwardSpeed.value,
+    durationSec: getEffectiveVideoDuration(),
+    enabled: true
+  })
+}
+
+function recomputeMergedSegments() {
+  const durationSec = getEffectiveVideoDuration()
+  const filteredBuckets = {
+    bsb: segmentBuckets.bsb.map(applyCategoryConfigToSegment).filter(Boolean),
+    sponsorSkipper: segmentBuckets.sponsorSkipper.map(applyCategoryConfigToSegment).filter(Boolean),
+    flashDrop: segmentBuckets.flashDrop.map(applyCategoryConfigToSegment).filter(Boolean),
+    uploaderIntro: segmentBuckets.uploaderIntro.map(applyCategoryConfigToSegment).filter(Boolean),
+  }
+
+  const merged = mergeSegmentBuckets(filteredBuckets, { durationSec })
+  mergedSponsorSegments.value = merged
+  syncSponsorControllerConfig()
+  sponsorController.setSegments(merged)
+  renderSponsorBlockMarkers()
+}
+
+function updateFlashDropBucket() {
+  if (!useDanmakuFlashDrop.value || !Array.isArray(props.danmakuItems) || props.danmakuItems.length === 0) {
+    segmentBuckets.flashDrop = []
+    recomputeMergedSegments()
+    return
+  }
+
+  const durationSec = getEffectiveVideoDuration()
+  const existingSegments = [...segmentBuckets.bsb, ...segmentBuckets.sponsorSkipper]
+  segmentBuckets.flashDrop = extractFlashDropSegments(props.danmakuItems, {
+    durationSec,
+    existingSegments,
+    skipMode: danmakuFlashDropMode.value,
+    color: 'Pink'
+  })
+  recomputeMergedSegments()
+}
+
+function updateUploaderIntroBucket() {
+  const durationSec = getEffectiveVideoDuration()
+  if (!props.channelId || durationSec <= 0) {
+    segmentBuckets.uploaderIntro = []
+    recomputeMergedSegments()
+    return
+  }
+
+  const introSeg = buildUploaderIntroSegment(
+    props.channelId,
+    durationSec,
+    uploaderIntroSkipRules.value,
+    { skipMode: 'autoSkip', color: 'Cyan' }
+  )
+  segmentBuckets.uploaderIntro = introSeg ? [introSeg] : []
+  recomputeMergedSegments()
+}
+
+function abortSsnScan() {
+  if (ssnAbortController) {
+    ssnAbortController.abort()
+    ssnAbortController = null
+  }
+  ssnScanProgress.value = null
+}
+
+function resetSponsorState() {
+  sponsorRunGeneration++
+  abortSsnScan()
+  segmentBuckets.bsb = []
+  segmentBuckets.sponsorSkipper = []
+  segmentBuckets.flashDrop = []
+  segmentBuckets.uploaderIntro = []
+  mergedSponsorSegments.value = []
+  sponsorBlockAverageVideoDuration = 0
+  poiPillDismissed.value = false
+  skippedSponsorBlockSegments.value.forEach((segment) => clearTimeout(segment.timeoutId))
+  skippedSponsorBlockSegments.value = []
+  sponsorController.reset({ restorePlayback: true })
+  clearSponsorBlockMarkers()
+}
+
+/**
+ * @param {number} generation
+ */
+async function startSponsorSkipperNetScan(generation) {
+  if (
+    !useSponsorSkipperNet.value ||
+    isSponsorChannelExcluded.value ||
+    !props.audioScanStream ||
+    !props.videoId
+  ) {
+    return
+  }
+
+  if (sponsorSkipperNetFallbackOnly.value && segmentBuckets.bsb.length > 0) {
+    return
+  }
+
+  abortSsnScan()
+  const controller = new AbortController()
+  ssnAbortController = controller
+
+  try {
+    const finalSegments = await scanVideoWithSponsorSkipperNet({
+      videoId: props.videoId,
+      cid: props.cid,
+      durationSec: getEffectiveVideoDuration(),
+      audioScanStream: props.audioScanStream,
+      backend: sponsorSkipperNetBackend.value,
+      throttleMode: sponsorSkipperNetThrottleMode.value,
+      sponsorThreshold: sponsorSkipperNetSponsorThreshold.value,
+      otherThreshold: sponsorSkipperNetOtherThreshold.value,
+      signal: controller.signal,
+      onProgress(progress) {
+        if (generation !== sponsorRunGeneration) { return }
+        if (!progress || ['done', 'skipped', 'cancelled', 'error', 'cache'].includes(progress.stage)) {
+          ssnScanProgress.value = null
+        } else {
+          ssnScanProgress.value = progress
+        }
+      },
+      onSegments(segments) {
+        if (generation !== sponsorRunGeneration || !ui || !player) { return }
+        segmentBuckets.sponsorSkipper = Array.isArray(segments) ? segments : []
+        updateFlashDropBucket()
+      }
+    })
+
+    if (generation !== sponsorRunGeneration || !ui || !player) { return }
+    ssnScanProgress.value = null
+    segmentBuckets.sponsorSkipper = Array.isArray(finalSegments) ? finalSegments : []
+    updateFlashDropBucket()
+  } catch (err) {
+    if (generation !== sponsorRunGeneration) { return }
+    ssnScanProgress.value = null
+    if (err?.name !== 'AbortError') {
+      console.warn('SponsorSkipperNet scan failed:', err)
+    }
+  } finally {
+    if (ssnAbortController === controller) {
+      ssnAbortController = null
+    }
+  }
+}
+
+async function setupSponsorSources() {
+  const generation = ++sponsorRunGeneration
+  abortSsnScan()
+  segmentBuckets.bsb = []
+  segmentBuckets.sponsorSkipper = []
+  poiPillDismissed.value = false
+
+  syncSponsorControllerConfig()
+  updateUploaderIntroBucket()
+  updateFlashDropBucket()
+
+  const shouldRunBsb = Boolean(
+    useSponsorBlock.value &&
+    !isSponsorChannelExcluded.value &&
+    props.videoId &&
+    sponsorSkips.value.seekBar.length > 0
+  )
+
+  // If SSN is not fallback-only, kick it off in parallel with BSB
+  if (useSponsorSkipperNet.value && !sponsorSkipperNetFallbackOnly.value) {
+    startSponsorSkipperNetScan(generation)
+  }
+
+  if (shouldRunBsb) {
+    let segments
+    let averageDuration = 0
+
+    try {
+      ({ segments, averageDuration } = await getSponsorBlockSegments(
+        props.videoId,
+        sponsorSkips.value.seekBar,
+        props.cid,
+        { baseUrl: sponsorBlockUrl.value || undefined }
+      ))
+    } catch (e) {
+      console.error(e)
+      segments = []
+    }
+
+    if (generation !== sponsorRunGeneration || !ui || !player) {
+      return
+    }
+
+    segmentBuckets.bsb = Array.isArray(segments) ? segments : []
+    if (averageDuration > 0) {
+      sponsorBlockAverageVideoDuration = averageDuration
+    }
+    updateFlashDropBucket()
+  }
+
+  // If SSN is fallback-only, run now ONLY when BSB returned 0 segments
+  if (
+    generation === sponsorRunGeneration &&
+    useSponsorSkipperNet.value &&
+    sponsorSkipperNetFallbackOnly.value &&
+    segmentBuckets.bsb.length === 0
+  ) {
+    startSponsorSkipperNetScan(generation)
+  }
+}
+
+const ssnScanStatusText = computed(() => {
+  const progress = ssnScanProgress.value
+  if (!progress) { return '' }
+  const percent = Math.max(0, Math.min(100, Math.round(Number(progress.percent ?? 0))))
+  return t('Video.Player.SponsorSkipperNet Scanning', { percent })
+})
+
+const activeFastForwardBadgeText = computed(() => {
+  const ff = sponsorUiState.activeFastForward
+  if (!ff) { return '' }
+  const seg = ff.segment ?? ff
+  const speed = ff.targetRate ?? ff.speed ?? sponsorBlockFastForwardSpeed.value
+  return t('Video.Player.Fast Forwarding Segment', {
+    segmentCategory: translateSponsorBlockCategory(seg?.category || 'sponsor'),
+    speed
+  })
+})
+
+const activeMuteBadgeText = computed(() => {
+  const muteState = sponsorUiState.activeMute
+  if (!muteState) { return '' }
+  const seg = muteState.segment ?? muteState
+  return t('Video.Player.Muted Segment', {
+    segmentCategory: translateSponsorBlockCategory(seg?.category || 'sponsor')
+  })
+})
+
+const activePromptDisplay = computed(() => {
+  const prompt = sponsorUiState.activePrompt
+  if (!prompt) { return null }
+  const seg = prompt.segment ?? prompt
+  if (!seg) { return null }
+
+  const isFlashDrop = Boolean(seg.isFlashDrop || seg.source === 'flashDrop' || seg.category === 'flash_drop')
+  const targetTime = Number(seg.targetTime ?? seg.endTime ?? 0)
+  const buttonText = isFlashDrop
+    ? t('Video.Player.FlashDrop Jump Prompt', { timestamp: formatDurationAsTimestamp(Math.round(targetTime)) })
+    : t('Video.Player.Skip Segment Prompt', { segmentCategory: translateSponsorBlockCategory(seg.category) })
+
+  return {
+    uuid: seg.uuid,
+    isFlashDrop,
+    sourceLabel: formatSponsorSourceLabel(seg.source),
+    buttonText
+  }
+})
+
+const activePoiDisplay = computed(() => {
+  if (!hasLoaded.value || poiPillDismissed.value) { return null }
+  const raw = sponsorUiState.activePoi
+  const seg = raw
+    ? (raw.segment ?? raw)
+    : mergedSponsorSegments.value.find((item) => item.actionType === 'poi' || item.category === 'poi_highlight')
+  if (!seg) { return null }
+
+  const startTime = Number(seg.startTime ?? 0)
+  return {
+    uuid: seg.uuid,
+    startTime,
+    label: t('Video.Player.Jump to Highlight', { timestamp: formatDurationAsTimestamp(Math.round(startTime)) })
+  }
+})
+
+const showSponsorOverlayContainer = computed(() => {
+  return Boolean(
+    activeFastForwardBadgeText.value ||
+    activeMuteBadgeText.value ||
+    activePromptDisplay.value ||
+    activePoiDisplay.value ||
+    (sponsorBlockShowSkippedToast.value && skippedSponsorBlockSegments.value.length > 0)
+  )
+})
+
+function handleAcceptSponsorPrompt() {
+  const prompt = sponsorUiState.activePrompt
+  if (!prompt) { return }
+  const seg = prompt.segment ?? prompt
+  sponsorController.acceptPrompt(seg?.uuid)
+}
+
+function handleDismissSponsorPrompt() {
+  const prompt = sponsorUiState.activePrompt
+  if (!prompt) { return }
+  const seg = prompt.segment ?? prompt
+  sponsorController.dismissPrompt(seg?.uuid)
+}
+
+/**
+ * @param {string} uuid
+ */
+function handleUndoSponsorSkip(uuid) {
+  sponsorController.undo(uuid)
+  removeSkippedToast(uuid)
+}
+
+function handleJumpToPoi() {
+  if (!video.value || !canSeek()) { return }
+  const jumped = sponsorController.jumpToPoi(video.value.currentTime)
+  if (jumped) {
+    showOverlayControls()
+  }
+}
+
+function handleJumpToNextSegment() {
+  if (!video.value || !canSeek()) { return }
+  const jumped = sponsorController.jumpToNextSegment(video.value.currentTime)
+  if (jumped && typeof jumped === 'object') {
+    const seg = jumped.segment ?? jumped
+    if (seg?.category) {
+      showValueChange(
+        t('Video.Player.Jumped to segment', { segmentCategory: translateSponsorBlockCategory(seg.category) }),
+        'step-forward'
+      )
+    }
+  } else if (!jumped) {
+    showValueChange(t('Video.Player.No next segment'))
+  }
+}
+
+function handleJumpToPrevSegment() {
+  if (!video.value || !canSeek()) { return }
+  const jumped = sponsorController.jumpToPrevSegment(video.value.currentTime)
+  if (jumped && typeof jumped === 'object') {
+    const seg = jumped.segment ?? jumped
+    if (seg?.category) {
+      showValueChange(
+        t('Video.Player.Jumped to segment', { segmentCategory: translateSponsorBlockCategory(seg.category) }),
+        'step-backward'
+      )
+    }
+  } else if (!jumped) {
+    showValueChange(t('Video.Player.No previous segment'))
+  }
+}
+
+watch(
+  [() => props.danmakuItems, useDanmakuFlashDrop, danmakuFlashDropMode, () => props.videoLengthSeconds],
+  () => {
+    if (ui && player) {
+      updateFlashDropBucket()
+    }
+  }
+)
+
+watch(
+  [() => props.channelId, () => props.videoLengthSeconds, uploaderIntroSkipRules],
+  () => {
+    if (ui && player) {
+      updateUploaderIntroBucket()
+    }
+  }
+)
+
+watch(
+  [sponsorBlockSkipOnSeek, sponsorBlockFastForwardSpeed, () => props.videoLengthSeconds],
+  () => {
+    syncSponsorControllerConfig()
+  }
+)
+
+watch(sponsorSkips, () => {
+  if (ui && player) {
+    recomputeMergedSegments()
+  }
+})
+
+watch(
+  [
+    () => props.videoId,
+    () => props.cid,
+    () => props.audioScanStream,
+    useSponsorBlock,
+    useSponsorSkipperNet,
+    sponsorSkipperNetFallbackOnly,
+    sponsorSkipperNetBackend,
+    sponsorSkipperNetThrottleMode,
+    sponsorSkipperNetSponsorThreshold,
+    sponsorSkipperNetOtherThreshold,
+    sponsorBlockUrl,
+    isSponsorChannelExcluded
+  ],
+  () => {
+    if (ui && player) {
+      setupSponsorSources()
+    }
+  }
+)
+
+// #endregion SponsorBlock & Multi-Source Skip Engine
 
 // #region player config
 
@@ -1279,17 +2033,8 @@ function addUICustomizations() {
     createChapterMarkers()
   }
 
-  if (useSponsorBlock.value && sponsorBlockSegments.length > 0) {
-    let duration
-    if (hasLoaded.value) {
-      const seekRange = player.seekRange()
-
-      duration = seekRange.end - seekRange.start
-    } else {
-      duration = sponsorBlockAverageVideoDuration
-    }
-
-    createSponsorBlockMarkers(duration)
+  if (mergedSponsorSegments.value.length > 0) {
+    renderSponsorBlockMarkers()
   }
 }
 
@@ -1429,18 +2174,28 @@ function handleCanPlay() {
   }
 }
 
+function handleSeeking() {
+  if (!isProgrammaticSponsorSeek && video.value) {
+    sponsorController.onSeeking(video.value.currentTime)
+  }
+}
+
 function updateVolume() {
   const video_ = video.value
-  if (sessionStorage.getItem('muted') === 'false' && video_.volume === 0) {
-    const volume = parseFloat(sessionStorage.getItem('defaultVolume'))
-    const muted = true
-    sessionStorage.setItem('volume', volume.toString())
-    sessionStorage.setItem('muted', String(muted))
-  } else {
-    const volume = video_.volume
-    const muted = video_.muted
-    sessionStorage.setItem('volume', volume.toString())
-    sessionStorage.setItem('muted', String(muted))
+  if (!isProgrammaticSponsorMute) {
+    if (sessionStorage.getItem('muted') === 'false' && video_.volume === 0) {
+      const volume = parseFloat(sessionStorage.getItem('defaultVolume'))
+      const muted = true
+      sessionStorage.setItem('volume', volume.toString())
+      sessionStorage.setItem('muted', String(muted))
+    } else {
+      const volume = video_.volume
+      const muted = video_.muted
+      sessionStorage.setItem('volume', volume.toString())
+      sessionStorage.setItem('muted', String(muted))
+    }
+
+    sponsorController.onUserMuteChange(Boolean(video_.muted))
   }
 
   if (showStats.value) {
@@ -1450,7 +2205,8 @@ function updateVolume() {
 
 function handleTimeupdate() {
   if (video.value) {
-    const currentTime = video.value.currentTime
+    const video_ = video.value
+    const currentTime = video_.currentTime
 
     emit('timeupdate', currentTime)
 
@@ -1458,8 +2214,14 @@ function handleTimeupdate() {
       updateStats()
     }
 
-    if (useSponsorBlock.value && sponsorBlockSegments.length > 0 && canSeek()) {
-      skipSponsorBlockSegments(currentTime)
+    if (mergedSponsorSegments.value.length > 0 && canSeek()) {
+      sponsorController.onTimeUpdate(currentTime, {
+        duration: getEffectiveVideoDuration(),
+        playbackRate: video_.playbackRate,
+        muted: video_.muted,
+        ended: video_.ended,
+        isSeeking: video_.seeking
+      })
     }
   }
 }
@@ -2379,8 +3141,62 @@ function keyboardShortcutHandler(event) {
     return
   }
 
-  if (document.activeElement?.classList.contains('ft-input') || event.altKey) {
+  const activeEl = document.activeElement
+  const isTypingTarget = Boolean(
+    activeEl?.classList.contains('ft-input') ||
+    activeEl?.tagName === 'INPUT' ||
+    activeEl?.tagName === 'TEXTAREA' ||
+    activeEl?.tagName === 'SELECT' ||
+    activeEl?.isContentEditable
+  )
+  if (isTypingTarget) {
     return
+  }
+
+  // Sponsor segment navigation: Alt+] (next) and Alt+[ (previous)
+  if (event.altKey && !event.ctrlKey && !event.metaKey && hasLoaded.value) {
+    const altCombo = `alt+${event.key.toLowerCase()}`
+    if (altCombo === KeyboardShortcuts.VIDEO_PLAYER.GENERAL.SPONSOR_NEXT || event.code === 'BracketRight') {
+      event.preventDefault()
+      handleJumpToNextSegment()
+      return
+    }
+    if (altCombo === KeyboardShortcuts.VIDEO_PLAYER.GENERAL.SPONSOR_PREV || event.code === 'BracketLeft') {
+      event.preventDefault()
+      handleJumpToPrevSegment()
+      return
+    }
+  }
+
+  if (event.altKey) {
+    return
+  }
+
+  // POI highlight jump: Ctrl+Enter (Cmd+Enter on macOS)
+  const isPoiModifier = process.platform === 'darwin' ? event.metaKey : event.ctrlKey
+  if (isPoiModifier && !event.shiftKey && event.key.toLowerCase() === 'enter' && hasLoaded.value) {
+    if (activePoiDisplay.value) {
+      event.preventDefault()
+      handleJumpToPoi()
+      return
+    }
+  }
+
+  // Accept active skip / Flash-Drop prompt with Enter (when focus is not on an interactive control)
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === KeyboardShortcuts.VIDEO_PLAYER.GENERAL.SPONSOR_SKIP_PROMPT &&
+    hasLoaded.value &&
+    sponsorUiState.activePrompt
+  ) {
+    const tag = activeEl?.tagName
+    if (tag !== 'BUTTON' && tag !== 'A') {
+      event.preventDefault()
+      handleAcceptSponsorPrompt()
+      return
+    }
   }
 
   if (event.shiftKey && event.key === '?') {
@@ -2680,23 +3496,49 @@ function handleError(error, context, details) {
 
 // #region seek bar markers
 
-/**
- * @param {number} duration
- */
-function createSponsorBlockMarkers(duration) {
-  if (!duration || duration <= 0) { return }
-  addMarkers(
-    sponsorBlockSegments.map(segment => {
-      const markerDiv = document.createElement('div')
+function clearSponsorBlockMarkers() {
+  const seekBarContainer = container.value?.querySelector('.shaka-seek-bar-container')
+  if (!seekBarContainer) { return }
 
-      markerDiv.title = translateSponsorBlockCategory(segment.category)
-      markerDiv.className = `sponsorBlockMarker main${sponsorSkips.value.categoryData[segment.category].color}`
-      markerDiv.style.width = `${((segment.endTime - segment.startTime) / duration) * 100}%`
-      markerDiv.style.left = `${(segment.startTime / duration) * 100}%`
+  const existingMarkers = seekBarContainer.querySelectorAll('.sponsorBlockMarker')
+  existingMarkers.forEach((marker) => marker.remove())
+}
 
-      return markerDiv
-    })
-  )
+function renderSponsorBlockMarkers() {
+  clearSponsorBlockMarkers()
+
+  const duration = getEffectiveVideoDuration()
+  if (!duration || duration <= 0 || mergedSponsorSegments.value.length === 0) { return }
+
+  const markers = []
+  for (const segment of mergedSponsorSegments.value) {
+    if (!segment || segment.actionType === 'full') { continue }
+
+    const markerDiv = document.createElement('div')
+    const sourceLabel = formatSponsorSourceLabel(segment.source)
+    const categoryLabel = translateSponsorBlockCategory(segment.category)
+    const startSec = Math.max(0, Math.min(duration, Number(segment.startTime || 0)))
+    const colorName = segment.color || getSponsorCategoryConfig(segment.categoryKey || segment.category)?.color || 'Green'
+
+    markerDiv.title = sourceLabel ? `[${sourceLabel}] ${categoryLabel}` : categoryLabel
+
+    if (segment.actionType === 'poi' || segment.category === 'poi_highlight') {
+      markerDiv.className = `sponsorBlockMarker sponsorBlockPoiMarker main${colorName}`
+      markerDiv.style.left = `${(startSec / duration) * 100}%`
+    } else {
+      const endSec = Math.max(startSec, Math.min(duration, Number(segment.endTime ?? segment.targetTime ?? startSec)))
+      const widthPercent = Math.max(((endSec - startSec) / duration) * 100, 0.35)
+      markerDiv.className = `sponsorBlockMarker main${colorName}`
+      markerDiv.style.width = `${widthPercent}%`
+      markerDiv.style.left = `${(startSec / duration) * 100}%`
+    }
+
+    markers.push(markerDiv)
+  }
+
+  if (markers.length > 0) {
+    addMarkers(markers)
+  }
 }
 
 function removeChapterMarkers() {
@@ -3006,9 +3848,7 @@ onMounted(async () => {
     }
   }
 
-  if (useSponsorBlock.value && sponsorSkips.value.seekBar.length > 0) {
-    setupSponsorBlock()
-  }
+  setupSponsorSources()
 
   window.addEventListener('beforeunload', stopPowerSaveBlocker)
 
@@ -3017,7 +3857,10 @@ onMounted(async () => {
   await performFirstLoad()
 
   player?.addEventListener('ratechange', () => {
-    emit('playback-rate-updated', player.getPlaybackRate())
+    if (isProgrammaticSponsorRate) { return }
+    const rate = player.getPlaybackRate()
+    sponsorController.onUserRateChange(rate)
+    emit('playback-rate-updated', rate)
   })
 })
 
@@ -3073,6 +3916,11 @@ async function handleLoaded() {
   if (props.chapters.length > 0) {
     createChapterMarkers()
   }
+
+  syncSponsorControllerConfig()
+  updateUploaderIntroBucket()
+  updateFlashDropBucket()
+  renderSponsorBlockMarkers()
 
   if (startInFullscreen && process.env.IS_ELECTRON) {
     startInFullscreen = false
@@ -3268,7 +4116,7 @@ onBeforeUnmount(() => {
     navigator.mediaSession.playbackState = 'none'
   }
 
-  skippedSponsorBlockSegments.value.forEach(segment => clearTimeout(segment.timeoutId))
+  resetSponsorState()
 
   window.removeEventListener('online', onlineHandler)
   window.removeEventListener('offline', offlineHandler)
@@ -3283,6 +4131,7 @@ onBeforeUnmount(() => {
  */
 async function destroyPlayer() {
   ignoreErrors = true
+  resetSponsorState()
 
   let uiState = { startNextVideoInFullscreen: false, startNextVideoInFullwindow: false, startNextVideoInPip: false }
 

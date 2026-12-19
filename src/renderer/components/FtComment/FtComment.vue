@@ -59,33 +59,74 @@
         {{ comment.time }}
       </span>
     </p>
-    <FtTimestampCatcher
-      class="commentText"
-      :input-html="comment.text"
-      @timestamp-event="onTimestamp"
-    />
     <div
-      v-if="comment.pictures && comment.pictures.length > 0"
-      class="commentPictures"
+      v-if="isGoodsLinkCollapsed"
+      class="commentGoodsCollapsed"
+      data-goods-link-collapsed="true"
     >
-      <a
-        v-for="(pic, picIndex) in comment.pictures"
-        :key="picIndex"
-        :href="pic.src"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="commentPictureLink"
-        :aria-label="t('Share.Open Link')"
+      <span class="commentGoodsLabel">
+        <FontAwesomeIcon
+          :icon="['fas', 'tag']"
+          aria-hidden="true"
+        />
+        {{ t('Comments.Commercial goods link hidden') }}
+      </span>
+      <button
+        type="button"
+        class="commentGoodsToggleButton"
+        @click="revealGoodsLinkComment = true"
       >
-        <img
-          :src="getCommentPictureSrc(pic.src)"
-          alt=""
-          decoding="async"
-          loading="lazy"
-          class="commentPictureImg"
-        >
-      </a>
+        {{ t('Comments.Show comment') }}
+      </button>
     </div>
+    <template v-else>
+      <div
+        v-if="hideCommentGoodsLinks && hasGoodsLink"
+        class="commentGoodsRevealedBar"
+      >
+        <span class="commentGoodsLabel">
+          <FontAwesomeIcon
+            :icon="['fas', 'tag']"
+            aria-hidden="true"
+          />
+          {{ t('Comments.Commercial goods link hidden') }}
+        </span>
+        <button
+          type="button"
+          class="commentGoodsToggleButton"
+          @click="revealGoodsLinkComment = false"
+        >
+          {{ t('Comments.Hide comment') }}
+        </button>
+      </div>
+      <FtTimestampCatcher
+        class="commentText"
+        :input-html="comment.text"
+        @timestamp-event="onTimestamp"
+      />
+      <div
+        v-if="comment.pictures && comment.pictures.length > 0"
+        class="commentPictures"
+      >
+        <a
+          v-for="(pic, picIndex) in comment.pictures"
+          :key="picIndex"
+          :href="pic.src"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="commentPictureLink"
+          :aria-label="t('Share.Open Link')"
+        >
+          <img
+            :src="getCommentPictureSrc(pic.src)"
+            alt=""
+            decoding="async"
+            loading="lazy"
+            class="commentPictureImg"
+          >
+        </a>
+      </div>
+    </template>
     <p class="commentLikeCount">
       <template
         v-if="!hideCommentLikes"
@@ -179,7 +220,7 @@
 <script setup>
 import autolinker from 'autolinker'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import FtTimestampCatcher from '../FtTimestampCatcher.vue'
@@ -274,6 +315,25 @@ const hideCommentPhotos = computed(() => {
   return store.getters.getHideCommentPhotos
 })
 
+/** @type {import('vue').ComputedRef<boolean>} */
+const hideCommentGoodsLinks = computed(() => {
+  return Boolean(store.getters.getHideCommentGoodsLinks)
+})
+
+const revealGoodsLinkComment = ref(false)
+
+const hasGoodsLink = computed(() => {
+  return props.comment.hasGoodsLink === true
+})
+
+const isGoodsLinkCollapsed = computed(() => {
+  return hideCommentGoodsLinks.value && hasGoodsLink.value && !revealGoodsLinkComment.value
+})
+
+watch(() => props.comment.id, () => {
+  revealGoodsLinkComment.value = false
+})
+
 const enableChannelLinks = computed(() => !store.getters.getDisableChannelLinks)
 
 /** @type {import('vue').ComputedRef<Set<string>>} */
@@ -349,6 +409,7 @@ function normalizeReplyForView(reply) {
     isPinned: false,
     isHearted: Boolean(reply.isHearted),
     isOwner: Boolean(reply.isOwner || (props.channelId && authorId === String(props.channelId))),
+    hasGoodsLink: Boolean(reply.hasGoodsLink),
     numReplies: 0,
     replies: [],
   }
@@ -445,5 +506,44 @@ async function loadMoreReplies() {
   max-block-size: 160px;
   max-inline-size: 200px;
   object-fit: cover;
+}
+
+.commentGoodsCollapsed,
+.commentGoodsRevealedBar {
+  align-items: center;
+  background-color: var(--secondary-card-bg-color);
+  border-radius: 8px;
+  color: var(--secondary-text-color);
+  display: inline-flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 8px;
+  margin-block: 6px;
+  margin-inline-start: calc(var(--comment-thumb-size) + 10px);
+  padding-block: 6px;
+  padding-inline: 10px;
+}
+
+.commentGoodsLabel {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.commentGoodsToggleButton {
+  background-color: transparent;
+  border: 1px solid var(--accent-color);
+  border-radius: 999px;
+  color: var(--accent-color);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  padding-block: 2px;
+  padding-inline: 10px;
+}
+
+.commentGoodsToggleButton:hover {
+  background-color: var(--accent-color);
+  color: var(--text-with-accent-color);
 }
 </style>
