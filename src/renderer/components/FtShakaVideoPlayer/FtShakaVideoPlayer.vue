@@ -494,12 +494,21 @@ const raceAbortedAttempts = (
 
 /**
  * @param {string | null | undefined} url
+ * @returns {boolean}
+ */
+function isHttpUri(url) {
+  return typeof url === 'string' && /^(?:https?:)?\/\//i.test(url.trim())
+}
+
+/**
+ * @param {string | null | undefined} url
  * @returns {string}
  */
 function extractHostname(url) {
-  if (!url || typeof url !== 'string') { return '' }
+  if (!isHttpUri(url)) { return '' }
   try {
-    return new URL(url).hostname.toLowerCase()
+    const normalized = url.trim().startsWith('//') ? `https:${url.trim()}` : url.trim()
+    return new URL(normalized).hostname.toLowerCase()
   } catch {
     return ''
   }
@@ -2021,6 +2030,7 @@ function setupBiliNetworkingFilters(playerInstance) {
 
   networkingEngine.registerRequestFilter((type, request) => {
     if (type !== RequestType.SEGMENT) { return }
+    if (!Array.isArray(request.uris) || !request.uris.some(isHttpUri)) { return }
 
     requestCdnSessions.set(request, cdnSession)
 
@@ -2047,6 +2057,7 @@ function setupBiliNetworkingFilters(playerInstance) {
     if (type !== RequestType.SEGMENT) { return }
 
     const responseUri = response.uri || response.originalUri
+    if (!isHttpUri(responseUri)) { return }
     const host = extractHostname(responseUri)
     const origRequest = response.originalRequest
     const sentRange = Boolean(
@@ -2085,7 +2096,9 @@ function setupBiliNetworkingFilters(playerInstance) {
 
   playerInstance.addEventListener('downloadfailed', (event) => {
     if (event.requestType !== RequestType.SEGMENT) { return }
-    if (event.error?.code === ErrorCode.OPERATION_ABORTED && !event.aborted) { return }
+    // Intentional Shaka cancellations (seek, ABR switch, player unmount) are not CDN errors;
+    // rangeBug and race-aborted paths throw BAD_HTTP_STATUS / TIMEOUT instead.
+    if (event.error?.code === ErrorCode.OPERATION_ABORTED) { return }
 
     const req = event.request
     if (req && rangeBugReportedAttempts.get(req) === req.attempt) { return }
@@ -2094,6 +2107,7 @@ function setupBiliNetworkingFilters(playerInstance) {
     const attempt = req?.attempt ?? 0
     const failedUri = (Array.isArray(uris) && uris.length > 0 ? uris[attempt % uris.length] : '') ||
       (typeof event.error?.data?.[0] === 'string' ? event.error.data[0] : '')
+    if (!isHttpUri(failedUri)) { return }
 
     if (req && raceAbortedAttempts.get(req) === req.attempt) {
       cdnSession.onFailure(failedUri, { abortedByRace: true })

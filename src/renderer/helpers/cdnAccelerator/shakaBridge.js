@@ -61,6 +61,15 @@ const MAX_SPEED_HISTORY = 30
 const MAX_PROGRESS_SAMPLES = 20
 
 /**
+ * Check whether a URI is an HTTP(S) or protocol-relative URL (excluding `data:`, `blob:`, etc.).
+ * @param {unknown} uri
+ * @returns {boolean}
+ */
+function isHttpUri(uri) {
+  return typeof uri === 'string' && /^(?:https?:)?\/\//i.test(uri.trim())
+}
+
+/**
  * Normalize mode string to `'auto' | 'fixed' | 'off'`.
  * @param {string | null | undefined} mode
  * @returns {'auto' | 'fixed' | 'off'}
@@ -335,6 +344,11 @@ export function createCdnAcceleratorSession(options = {}) {
     }
     // CRITICAL INVARIANT: NEVER reorder retries (`attempt > 0`)!
     if (attempt > 0) {
+      return uris
+    }
+
+    // Ignore non-HTTP(S) URIs (e.g. `data:text/vtt` embedded subtitles or `blob:` manifests)
+    if (!uris.some(isHttpUri)) {
       return uris
     }
 
@@ -616,7 +630,7 @@ export function createCdnAcceleratorSession(options = {}) {
    * @param {Headers | Record<string, string> | Array<{ name: string, value: string }> | null | undefined} headers
    */
   function onHeaders(uri, headers) {
-    if (!uri) { return }
+    if (!isHttpUri(uri)) { return }
     const now = nowFn()
     const host = hostOf(uri).split(':')[0]
     const verdict = cacheVerdict(headers)
@@ -656,7 +670,7 @@ export function createCdnAcceleratorSession(options = {}) {
    * @param {{ onStuckWinner?: (info: { winnerUrl: string, winnerHost: string, isVideoSwitch: boolean }) => void }} [meta]
    */
   function onProgress(uri, bytesLoaded, totalBytes, elapsedMs, headers = null, meta = {}) {
-    if (!uri) { return }
+    if (!isHttpUri(uri)) { return }
     const now = nowFn()
     const host = hostOf(uri).split(':')[0]
     if (!host) { return }
@@ -716,7 +730,7 @@ export function createCdnAcceleratorSession(options = {}) {
    * @param {Headers | Record<string, string> | null} [headers]
    */
   function onComplete(uri, bytes, timeMs, headers = null) {
-    if (!uri) { return }
+    if (!isHttpUri(uri)) { return }
     inflightMap.delete(uri)
 
     const now = nowFn()
@@ -768,9 +782,8 @@ export function createCdnAcceleratorSession(options = {}) {
    * @param {{ rangeBug?: boolean, abortedByRace?: boolean, status?: number }} [info]
    */
   function onFailure(uri, { rangeBug = false, abortedByRace = false } = {}) {
-    if (uri) {
-      inflightMap.delete(uri)
-    }
+    if (!isHttpUri(uri)) { return }
+    inflightMap.delete(uri)
     if (abortedByRace) {
       return
     }

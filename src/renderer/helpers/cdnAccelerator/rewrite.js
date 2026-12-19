@@ -32,6 +32,8 @@ const XY_LEGACY_PCDN_RE = /^xy[^.]*\.bilivideo\./i
 const MCDN_HOST_RE = /\.mcdn\.bilivideo\.(?:cn|com|net)$/i
 const UPOS_HOST_RE = /^upos-[a-z\d-]+\.bilivideo\.com$/i
 const MCDN_QUERY_RE = /(?:^|[?&])os=mcdn(?:&|$)/i
+// Matches any URI scheme (`data:`, `blob:`, `app:`, `file:`, etc.) while allowing `host:port`.
+const NON_HTTP_SCHEME_RE = /^[a-z][a-z\d+.-]*:(?!\d+(?:[/?#]|$))/i
 
 /**
  * Parse a URL string safely (accepting protocol-relative `//host/path`).
@@ -40,7 +42,9 @@ const MCDN_QUERY_RE = /(?:^|[?&])os=mcdn(?:&|$)/i
  */
 function toUrl(value) {
   if (!value) { return null }
-  if (value instanceof URL) { return value }
+  if (value instanceof URL) {
+    return (value.protocol === 'http:' || value.protocol === 'https:') ? value : null
+  }
   if (typeof value !== 'string') { return null }
   const trimmed = value.trim()
   if (!trimmed) { return null }
@@ -57,23 +61,31 @@ function toUrl(value) {
 
 /**
  * Extract lowercase hostname (without port) from either a URL string, URL object, or bare host.
+ * Rejects non-HTTP(S) URI schemes such as `data:`, `blob:`, `app:`, etc.
  * @param {string | URL | null | undefined} hostOrUrl
  * @returns {string}
  */
 function extractHostname(hostOrUrl) {
   if (!hostOrUrl) { return '' }
-  if (hostOrUrl instanceof URL) { return hostOrUrl.hostname.toLowerCase() }
+  if (hostOrUrl instanceof URL) {
+    return (hostOrUrl.protocol === 'http:' || hostOrUrl.protocol === 'https:')
+      ? hostOrUrl.hostname.toLowerCase()
+      : ''
+  }
   const str = String(hostOrUrl).trim()
   if (!str) { return '' }
   if (str.includes('://') || str.startsWith('//')) {
     const parsed = toUrl(str)
     return parsed ? parsed.hostname.toLowerCase() : ''
   }
-  return str.split('/')[0].split(':')[0].toLowerCase()
+  if (NON_HTTP_SCHEME_RE.test(str)) { return '' }
+  const candidate = str.split('/')[0].split(':')[0].toLowerCase()
+  return (isValidHostname(candidate) || IP_V4_RE.test(candidate)) ? candidate : ''
 }
 
 /**
- * Return bare `host[:port]` from a URL (stripping query tokens/paths), or `''` on failure.
+ * Return bare `host[:port]` from an HTTP(S) URL or valid bare hostname/IPv4 (stripping query tokens/paths),
+ * or `''` on failure / non-HTTP(S) URI schemes (`data:`, `blob:`, etc.).
  * @param {string | URL | null | undefined} value
  * @returns {string}
  */
@@ -81,8 +93,13 @@ export function hostOf(value) {
   const url = toUrl(value)
   if (url) { return url.host.toLowerCase() }
   if (typeof value === 'string') {
-    const cleaned = cleanHost(value)
-    return cleaned || ''
+    const trimmed = value.trim()
+    if (!trimmed || NON_HTTP_SCHEME_RE.test(trimmed)) { return '' }
+    const cleaned = cleanHost(trimmed)
+    if (!cleaned) { return '' }
+    const bare = cleaned.split(':')[0]
+    if (!isValidHostname(bare) && !isBareIpv4(bare)) { return '' }
+    return cleaned
   }
   return ''
 }
