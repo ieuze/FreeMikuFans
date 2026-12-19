@@ -604,14 +604,79 @@ Settings:
     Proxy Password: Proxy Password
   SponsorBlock Settings:
     Notify when sponsor segment is skipped: Notify when sponsor segment is skipped
-    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': SponsorBlock API Url (Default is https://sponsor.ajay.app)
+    BilibiliSponsorBlock Description: 'Re:BilibiliSponsorBlock / BiliFlashDrop (bsb.prts.cc) skips sponsor, self-promo, intro, outro, and flash-drop segments in Bilibili videos.'
+    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': 'SponsorBlock API Url (Default is https://bsb.prts.cc)'
+    'SponsorBlock API Url (Default is https://bsbsb.top)': 'SponsorBlock API Url (Default is https://bsb.prts.cc)'
+    'SponsorBlock API Url (Default is https://bsb.prts.cc)': 'SponsorBlock API Url (Default is https://bsb.prts.cc)'
+    Reset API Url: Reset to Default
     Enable SponsorBlock: Enable SponsorBlock
     SponsorBlock Settings: SponsorBlock
+    Skip On Seek: Auto-skip when manually seeking into a segment
+    Fast Forward Speed: Fast-forward speed
+    Categories Title: Segment Categories
+    Video Label Mode:
+      Label: Full-video labels
+      Disabled: Disabled
+      Overlay: Badge overlay
+      Blur: Blur cover + badge
+    Danmaku FlashDrop:
+      Section Title: Danmaku Flash-Drop
+      Enable: Enable Danmaku Flash-Drop
+      Mode: Danmaku Flash-Drop action
+    Hide Comment Goods Links: Collapse comments containing commercial goods links
+    Uploader Intro Rules:
+      Section Title: Per-uploader intro skip
+      Mid Placeholder: Uploader UID (numeric mid)
+      Seconds Placeholder: Intro length (seconds)
+      Add Rule: Add Rule
+      Remove Rule: Remove
+      Enable Rule: Enabled
+      Empty: No per-uploader intro skip rules configured.
+      Invalid Input: Please enter a valid numeric UID and positive seconds.
+      Rule Summary: 'UID {mid} — Skip first {seconds}s'
+    SponsorSkipperNet:
+      Section Title: SponsorSkipperNet (Local Offline AI Audio Detection)
+      Description: Runs 100% offline ONNX audio inference locally to detect sponsors, self-promo, interactions, intros, and outros even on brand-new or subtitle-free videos.
+      Enable: Enable SponsorSkipperNet local AI
+      Fallback Only: Fallback only (run AI only when BSB returns no segments)
+      Compute Backend: Compute backend
+      Backend Auto: Auto (WebGPU / CPU)
+      Backend WebGPU: WebGPU
+      Backend WASM: CPU (WASM)
+      Scan Throttle: Scan speed / resource throttle
+      Throttle Quiet: Quiet (lowest CPU/GPU impact)
+      Throttle Balanced: Balanced
+      Throttle Fast: Fast (fastest full-video scan)
+      Sponsor Threshold: Sponsor confidence threshold
+      Other Threshold: Other categories confidence threshold
+      Model Manager: Offline Model Manager
+      Status Installed: Installed
+      Status Not Installed: Not Installed
+      Status Checking: Checking...
+      Model Size Info: 'Model size: {size}'
+      Model Source Info: 'Source: {source}'
+      Custom Mirror Placeholder: Optional custom model mirror URL (https://...)
+      Download Model: Download Model (~35 MB)
+      Downloading: Downloading...
+      Verifying: Verifying SHA-256...
+      Extracting: Extracting model files...
+      Import Local Zip: Import Local ZIP / Folder
+      Delete Model: Delete Model
+      Clear Scan Cache: Clear Scan Cache
+      Download Success: SponsorSkipperNet model installed successfully
+      Download Failed: 'Model download failed: {error}'
+      Import Success: SponsorSkipperNet model imported successfully
+      Import Failed: 'Model import failed: {error}'
+      Delete Success: SponsorSkipperNet model deleted
+      Cache Cleared: SponsorSkipperNet scan cache cleared
+      Electron Only: Model management requires the desktop Electron app.
     Skip Options:
       Skip Option: Skip option
       Auto Skip: Auto skip
-      Show In Seek Bar: Show in seek bar
       Prompt To Skip: Prompt to skip
+      Fast Forward: Fast forward
+      Mute: Mute
+      Show In Seek Bar: Show in seek bar
       Do Nothing: Do nothing
     Category Color: Category colour
     UseDeArrowTitles: Use DeArrow video titles
@@ -823,6 +888,7 @@ Video:
   Video has been removed from your saved list: Video has been removed from your saved list
   Video has been saved: Video has been saved
   Save Video: Save Video
+  Full Video Label Tooltip: 'Full-video label: {category}'
   Sponsor Block category:
     music offtopic: Music offtopic
     interaction: Interaction
@@ -832,6 +898,13 @@ Video:
     sponsor: Sponsor
     recap: Recap
     filler: Filler
+    poi_highlight: Highlight
+    padding: Padding
+    jumpscare: Jumpscare / Loud
+    exclusive_access: Exclusive Access
+    aigc: AI Generated (AIGC)
+    flash_drop: Danmaku Flash-Drop
+    uploader_intro: Uploader Intro
   External Player:
     OpenInTemplate: Open in {externalPlayer}
     video: video
@@ -881,6 +954,21 @@ Video:
     You appear to be offline: You appear to be offline.
     Playback will resume automatically when your connection comes back: Playback will resume automatically when your connection comes back.
     Skipped segment: 'Skipped {segmentCategory} segment'
+    Undo Skip: Undo
+    Skip Segment Prompt: 'Skip {segmentCategory}'
+    FlashDrop Jump Prompt: 'Flash-Drop to {timestamp}'
+    Dismiss Prompt: Dismiss
+    Jump to Highlight: 'Highlight {timestamp}'
+    Fast Forwarding Segment: 'Fast-forwarding {segmentCategory} ({speed}x)'
+    Muted Segment: 'Muted {segmentCategory}'
+    SponsorSkipperNet Scanning: 'AI scanning audio ({percent}%)'
+    Source BSB: BSB
+    Source AI: AI
+    Source FlashDrop: FlashDrop
+    Source UploaderIntro: Intro Rule
+    Jumped to segment: 'Jumped to {segmentCategory}'
+    No next segment: No next segment
+    No previous segment: No previous segment
     Autoplay is off: Autoplay is off
     Autoplay is on: Autoplay is on
   IP block: YouTube has blocked your IP address from watching videos, or this video may contain content featuring minors that YouTube restricts access to for signed-out users. If this is an IP block, try switching to a different VPN or proxy.
@@ -979,6 +1067,9 @@ Comments:
   View 1 reply from {channelName}: View 1 reply from {channelName}
   View {replyCount} replies from {channelName} and others: View {replyCount} replies from {channelName} and others
   Loading replies: Loading replies...
+  Commercial goods link hidden: Commercial goods link hidden
+  Show comment: Show
+  Hide comment: Hide
 Up Next: 'Up Next'
 Description:
   Expand Description: '...more'
@@ -1165,6 +1256,10 @@ KeyboardShortcutPrompt:
   End: Seek to the end of the video
   Skip to Next Video: Skip to the next video in a playlist or next recommended video
   Skip to Previous Video: Skip to the previous video in a playlist
+  Skip Prompt: Skip prompted segment / Flash-Drop
+  Jump to Highlight: Jump to highlight (POI)
+  Next Sponsor Segment: Jump to next sponsor segment
+  Previous Sponsor Segment: Jump to previous sponsor segment
 shortcutLabelSeparator: ｜
 Compact side navigation: Compact side navigation
 Expand side navigation: Expand side navigation

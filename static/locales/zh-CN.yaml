@@ -624,15 +624,78 @@ Settings:
     Proxy Password: 代理密码
   SponsorBlock Settings:
     Notify when sponsor segment is skipped: 当赞助商时间被跳过时通知
-    BilibiliSponsorBlock Description: 'BilibiliSponsorBlock (bsbsb.top) 可自动跳过 Bilibili 视频中的恰饭片段。'
-    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': 'SponsorBlock API 地址（默认是 https://bsbsb.top）'
-    'SponsorBlock API Url (Default is https://bsbsb.top)': 'SponsorBlock API 地址（默认是 https://bsbsb.top）'
+    BilibiliSponsorBlock Description: 'Re:BilibiliSponsorBlock / BiliFlashDrop (bsb.prts.cc) 可自动跳过或提示跳过 Bilibili 视频中的恰饭、片头片尾及弹幕空降片段。'
+    'SponsorBlock API Url (Default is https://sponsor.ajay.app)': 'SponsorBlock API 地址（默认是 https://bsb.prts.cc）'
+    'SponsorBlock API Url (Default is https://bsbsb.top)': 'SponsorBlock API 地址（默认是 https://bsb.prts.cc）'
+    'SponsorBlock API Url (Default is https://bsb.prts.cc)': 'SponsorBlock API 地址（默认是 https://bsb.prts.cc）'
+    Reset API Url: 恢复默认
     Enable SponsorBlock: 开启赞助商区域
     SponsorBlock Settings: SponsorBlock
+    Skip On Seek: 手动拖动进度条进入片段时也自动跳过
+    Fast Forward Speed: 倍速快进速率
+    Categories Title: 片段分类规则
+    Video Label Mode:
+      Label: 全片标签展示方式
+      Disabled: 禁用
+      Overlay: 显示角标
+      Blur: 模糊封面并显示角标
+    Danmaku FlashDrop:
+      Section Title: 弹幕空降
+      Enable: 启用弹幕空降检测
+      Mode: 弹幕空降行为
+    Hide Comment Goods Links: 折叠包含商业带货链接的评论
+    Uploader Intro Rules:
+      Section Title: 指定 UP 主片头跳过
+      Mid Placeholder: UP 主 UID（纯数字 mid）
+      Seconds Placeholder: 片头时长（秒）
+      Add Rule: 添加规则
+      Remove Rule: 删除
+      Enable Rule: 启用
+      Empty: 暂未配置 UP 主片头跳过规则。
+      Invalid Input: 请输入有效的纯数字 UID 和大于 0 的秒数。
+      Rule Summary: 'UID {mid} — 跳过前 {seconds} 秒'
+    SponsorSkipperNet:
+      Section Title: SponsorSkipperNet（本地离线 AI 音频检测）
+      Description: 完全在本地离线运行 ONNX 音频推理模型，无需云端接口或字幕，即可自动识别新发布视频中的恰饭、自我推广、三连互动及片头片尾片段。
+      Enable: 启用 SponsorSkipperNet 本地 AI 检测
+      Fallback Only: 仅兜底模式（仅在 BSB 无数据时运行本地 AI）
+      Compute Backend: 推理计算后端
+      Backend Auto: 自动（优先 WebGPU，回退 CPU）
+      Backend WebGPU: WebGPU
+      Backend WASM: CPU (WASM)
+      Scan Throttle: 扫描速度 / 资源节流
+      Throttle Quiet: 安静（最低资源占用）
+      Throttle Balanced: 均衡
+      Throttle Fast: 快速（最快完成全片扫描）
+      Sponsor Threshold: 赞助/恰饭置信度阈值
+      Other Threshold: 其他分类置信度阈值
+      Model Manager: 离线模型管理
+      Status Installed: 已安装
+      Status Not Installed: 未安装
+      Status Checking: 检测中...
+      Model Size Info: '模型大小：{size}'
+      Model Source Info: '来源：{source}'
+      Custom Mirror Placeholder: 可选：自定义模型镜像 URL（https://...）
+      Download Model: 下载离线模型（约 35 MB）
+      Downloading: 下载中...
+      Verifying: 正在校验 SHA-256...
+      Extracting: 正在解压模型文件...
+      Import Local Zip: 导入本地 ZIP / 文件夹
+      Delete Model: 删除模型
+      Clear Scan Cache: 清除扫描缓存
+      Download Success: SponsorSkipperNet 离线模型安装成功
+      Download Failed: '模型下载失败：{error}'
+      Import Success: SponsorSkipperNet 离线模型导入成功
+      Import Failed: '模型导入失败：{error}'
+      Delete Success: 已删除 SponsorSkipperNet 离线模型
+      Cache Cleared: 已清除 SponsorSkipperNet 扫描缓存
+      Electron Only: 离线模型管理仅在桌面端应用中可用。
     Skip Options:
       Auto Skip: 自动跳过
-      Show In Seek Bar: 显示在查找栏中
       Prompt To Skip: 提示跳过
+      Fast Forward: 倍速快进
+      Mute: 静音
+      Show In Seek Bar: 显示在查找栏中
       Do Nothing: 什么也不做
       Skip Option: 跳过选项
     Category Color: 类别颜色
@@ -831,6 +894,7 @@ Video:
       looping playlists: 循环播放列表中曲目
       starting video at offset: 在偏移处开始视频
       opening playlists: 打开播放列表
+  Full Video Label Tooltip: '全片标注：{category}'
   Sponsor Block category:
     outro: 结尾部分
     self-promotion: 自我推销
@@ -840,6 +904,13 @@ Video:
     sponsor: 赞助者
     recap: 回顾
     filler: 过滤器
+    poi_highlight: 高能亮点
+    padding: 无用填充
+    jumpscare: 高能预警 / 突吓
+    exclusive_access: 独家 / 抢先体验
+    aigc: AI 生成 (AIGC)
+    flash_drop: 弹幕空降
+    uploader_intro: UP 主片头
   Premieres: 首映
   Scroll to Bottom: 滚动到底部
   Show Super Chat Comment: 显示超级聊天评论
@@ -875,6 +946,21 @@ Video:
     TranslatedCaptionTemplate: '{language} (翻译自 "{originalLanguage}")'
     Exit Theatre Mode: 推出影院模式
     Skipped segment: 跳过了 {segmentCategory} 部分
+    Undo Skip: 撤销
+    Skip Segment Prompt: '跳过{segmentCategory}'
+    FlashDrop Jump Prompt: '空降至 {timestamp}'
+    Dismiss Prompt: 忽略
+    Jump to Highlight: '高能 {timestamp}'
+    Fast Forwarding Segment: '正在 {speed}x 倍速跳过{segmentCategory}'
+    Muted Segment: '已静音：{segmentCategory}'
+    SponsorSkipperNet Scanning: 'AI 音频扫描中 ({percent}%)'
+    Source BSB: BSB
+    Source AI: AI
+    Source FlashDrop: 弹幕空降
+    Source UploaderIntro: 片头规则
+    Jumped to segment: '已跳转至{segmentCategory}'
+    No next segment: 后面没有更多片段
+    No previous segment: 前面没有更多片段
     Autoplay is off: 自动播放关闭
     Autoplay is on: 自动播放开启
   IP block: 你的 IP 地址被 Youtube 禁止观看视频。或者该视频可能包含 YouTube 限制未登录用户访问的主打未成年人的内容。如果这是 IP 封锁，试着切换到不同的 VPN 或代理。
@@ -992,6 +1078,9 @@ Comments:
   Loading replies: 正在加载回复…
   Comments are turned off: 已关闭评论
   Show Replies: 显示回复
+  Commercial goods link hidden: 已折叠商业带货链接评论
+  Show comment: 显示
+  Hide comment: 收起
 Up Next: 'Up Next'
 
 # Toast Messages
@@ -1225,6 +1314,10 @@ KeyboardShortcutPrompt:
   Skip to Next Video: 跳到播放列表中下一个视频或下一个推荐的视频
   Skip to Previous Video: 跳到播放列表中前一个视频
   Toggle Danmaku: 开关弹幕
+  Skip Prompt: 跳过提示片段 / 弹幕空降
+  Jump to Highlight: 跳转至高能亮点 (POI)
+  Next Sponsor Segment: 跳转至下一个标注片段
+  Previous Sponsor Segment: 跳转至上一个标注片段
 shortcutLabelSeparator: ｜
 Compact side navigation: 紧凑侧边栏导航
 Expand side navigation: 扩展侧边栏导航

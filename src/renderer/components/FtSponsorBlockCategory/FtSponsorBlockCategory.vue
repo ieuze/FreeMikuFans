@@ -54,14 +54,18 @@ const { t } = useI18n()
 
 const SKIP_VALUES = [
   'autoSkip',
-  // 'promptToSkip',
+  'promptToSkip',
+  'fastForward',
+  'mute',
   'showInSeekBar',
   'doNothing'
 ]
 
 const skipNames = computed(() => [
   t('Settings.SponsorBlock Settings.Skip Options.Auto Skip'),
-  // t('Settings.SponsorBlock Settings.Skip Options.Prompt To Skip'),
+  t('Settings.SponsorBlock Settings.Skip Options.Prompt To Skip'),
+  t('Settings.SponsorBlock Settings.Skip Options.Fast Forward'),
+  t('Settings.SponsorBlock Settings.Skip Options.Mute'),
   t('Settings.SponsorBlock Settings.Skip Options.Show In Seek Bar'),
   t('Settings.SponsorBlock Settings.Skip Options.Do Nothing')
 ])
@@ -71,27 +75,39 @@ const colorNames = useColorTranslations()
 
 const id = useId()
 
+const DEFAULT_CATEGORY_VALUE = { color: 'Green', skip: 'doNothing' }
+
 /** @type {import('vue').ComputedRef<{ color: string, skip: string }>} */
 const sponsorBlockValues = computed(() => {
   switch (props.categoryName) {
     case 'sponsor':
-      return store.getters.getSponsorBlockSponsor
+      return store.getters.getSponsorBlockSponsor || DEFAULT_CATEGORY_VALUE
     case 'self-promotion':
-      return store.getters.getSponsorBlockSelfPromo
+      return store.getters.getSponsorBlockSelfPromo || DEFAULT_CATEGORY_VALUE
     case 'interaction':
-      return store.getters.getSponsorBlockInteraction
+      return store.getters.getSponsorBlockInteraction || DEFAULT_CATEGORY_VALUE
     case 'intro':
-      return store.getters.getSponsorBlockIntro
+      return store.getters.getSponsorBlockIntro || DEFAULT_CATEGORY_VALUE
     case 'outro':
-      return store.getters.getSponsorBlockOutro
+      return store.getters.getSponsorBlockOutro || DEFAULT_CATEGORY_VALUE
     case 'recap':
-      return store.getters.getSponsorBlockRecap
+      return store.getters.getSponsorBlockRecap || DEFAULT_CATEGORY_VALUE
     case 'music offtopic':
-      return store.getters.getSponsorBlockMusicOffTopic
+      return store.getters.getSponsorBlockMusicOffTopic || DEFAULT_CATEGORY_VALUE
     case 'filler':
-      return store.getters.getSponsorBlockFiller
+      return store.getters.getSponsorBlockFiller || DEFAULT_CATEGORY_VALUE
+    case 'poi_highlight':
+      return store.getters.getSponsorBlockPoiHighlight || DEFAULT_CATEGORY_VALUE
+    case 'padding':
+      return store.getters.getSponsorBlockPadding || DEFAULT_CATEGORY_VALUE
+    case 'jumpscare':
+      return store.getters.getSponsorBlockJumpscare || DEFAULT_CATEGORY_VALUE
+    case 'exclusive_access':
+      return store.getters.getSponsorBlockExclusiveAccess || DEFAULT_CATEGORY_VALUE
+    case 'aigc':
+      return store.getters.getSponsorBlockAigc || DEFAULT_CATEGORY_VALUE
     default:
-      return ''
+      return DEFAULT_CATEGORY_VALUE
   }
 })
 
@@ -113,6 +129,16 @@ const translatedCategoryName = computed(() => {
       return t('Video.Sponsor Block category.music offtopic')
     case 'filler':
       return t('Video.Sponsor Block category.filler')
+    case 'poi_highlight':
+      return t('Video.Sponsor Block category.poi_highlight')
+    case 'padding':
+      return t('Video.Sponsor Block category.padding')
+    case 'jumpscare':
+      return t('Video.Sponsor Block category.jumpscare')
+    case 'exclusive_access':
+      return t('Video.Sponsor Block category.exclusive_access')
+    case 'aigc':
+      return t('Video.Sponsor Block category.aigc')
     default:
       return ''
   }
@@ -166,6 +192,21 @@ function updateSponsorCategory(payload) {
       break
     case 'filler':
       store.dispatch('updateSponsorBlockFiller', payload)
+      break
+    case 'poi_highlight':
+      store.dispatch('updateSponsorBlockPoiHighlight', payload)
+      break
+    case 'padding':
+      store.dispatch('updateSponsorBlockPadding', payload)
+      break
+    case 'jumpscare':
+      store.dispatch('updateSponsorBlockJumpscare', payload)
+      break
+    case 'exclusive_access':
+      store.dispatch('updateSponsorBlockExclusiveAccess', payload)
+      break
+    case 'aigc':
+      store.dispatch('updateSponsorBlockAigc', payload)
       break
   }
 }
