@@ -7,7 +7,6 @@ import {
 } from '../../helpers/utils'
 
 const state = {
-  isSideNavOpen: false,
   outlinesHidden: true,
   sessionSearchHistory: [],
   popularCache: null,
@@ -41,10 +40,6 @@ const state = {
 }
 
 const getters = {
-  getIsSideNavOpen(state) {
-    return state.isSideNavOpen
-  },
-
   getOutlinesHidden(state) {
     return state.outlinesHidden
   },
@@ -353,10 +348,6 @@ const actions = {
 }
 
 const mutations = {
-  toggleSideNav(state) {
-    state.isSideNavOpen = !state.isSideNavOpen
-  },
-
   setOutlinesHidden(state, value) {
     state.outlinesHidden = value
   },

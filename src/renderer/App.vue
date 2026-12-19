@@ -5,8 +5,8 @@
     :class="{
       hideOutlines: outlinesHidden,
       isLocaleRightToLeft: isLocaleRightToLeft,
-      isSideNavOpen: isSideNavOpen,
-      hideLabelsSideBar: hideLabelsSideBar && !isSideNavOpen
+      isSideNavOpen: expandSideBar,
+      hideLabelsSideBar: hideLabelsSideBar && !expandSideBar
     }"
   >
     <TopNav
@@ -84,7 +84,7 @@ const router = useRouter()
 const { locale, t } = useI18n()
 
 /** @type {import('vue').ComputedRef<boolean>} */
-const isSideNavOpen = computed(() => store.getters.getIsSideNavOpen)
+const expandSideBar = computed(() => store.getters.getExpandSideBar)
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const hideLabelsSideBar = computed(() => store.getters.getHideLabelsSideBar)

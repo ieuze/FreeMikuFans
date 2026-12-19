@@ -246,7 +246,7 @@ const { locale, t } = useI18n()
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const isOpen = computed(() => {
-  return store.getters.getIsSideNavOpen
+  return store.getters.getExpandSideBar
 })
 
 /** @type {import('vue').ComputedRef<object>} */
