@@ -25,6 +25,7 @@ const MODEL_FILE_HEAD = 'sponsor_head.onnx'
 const MODEL_FILE_CMVN = 'sensevoice_cmvn.json'
 
 let cacheDbPromise = null
+let cacheGeneration = 0
 
 let singletonWorker = null
 let workerInitPromise = null
@@ -84,7 +85,14 @@ function openCacheDb() {
           store.createIndex('updatedAt', 'updatedAt', { unique: false })
         }
       }
-      req.onsuccess = () => resolve(req.result)
+      req.onsuccess = () => {
+        const db = req.result
+        db.onversionchange = () => {
+          db.close()
+          cacheDbPromise = null
+        }
+        resolve(db)
+      }
       req.onerror = () => {
         cacheDbPromise = null
         resolve(null)
@@ -120,7 +128,7 @@ async function readCachedSegments(cacheKey) {
           return
         }
         const ageMs = Date.now() - (Number(record.updatedAt) || 0)
-        if (ageMs > CACHE_TTL_MS || ageMs < 0) {
+        if (ageMs >= CACHE_TTL_MS || ageMs < 0) {
           try {
             store.delete(cacheKey)
           } catch {
@@ -146,11 +154,12 @@ async function readCachedSegments(cacheKey) {
  * Persist completed scan results in `fmf-ssn-cache-v1`.
  *
  * @param {{ cacheKey: string, videoId: string, cid: number | string, modelVersion?: string, backend: string, segments: any[] }} entry
+ * @param {number} generation
  * @returns {Promise<void>}
  */
-async function writeCachedSegments(entry) {
+async function writeCachedSegments(entry, generation) {
   const db = await openCacheDb()
-  if (!db) return
+  if (!db || generation !== cacheGeneration) return
 
   await new Promise((resolve) => {
     try {
@@ -174,11 +183,14 @@ async function writeCachedSegments(entry) {
 }
 
 /**
- * Clear all cached SponsorSkipperNet scan entries from `fmf-ssn-cache-v1`.
+ * Clear all cached scans or every part and version of one video.
  *
+ * @param {string} [videoId]
  * @returns {Promise<void>}
  */
-export async function clearSponsorSkipperCache() {
+export async function clearSponsorSkipperCache(videoId) {
+  // Don't let a scan already in progress repopulate a cleared cache.
+  cacheGeneration++
   const db = await openCacheDb()
   if (!db) return
 
@@ -186,12 +198,41 @@ export async function clearSponsorSkipperCache() {
     try {
       const tx = db.transaction(CACHE_STORE_NAME, 'readwrite')
       const store = tx.objectStore(CACHE_STORE_NAME)
-      store.clear()
+      if (videoId) {
+        // Cache keys start with "<videoId>:". The next delimiter in key order is ";".
+        store.delete(IDBKeyRange.bound(`${videoId}:`, `${videoId};`, false, true))
+      } else {
+        store.clear()
+      }
       tx.oncomplete = () => resolve()
+      tx.onabort = () => resolve()
       tx.onerror = () => resolve()
     } catch {
       resolve()
     }
+  })
+}
+
+/** Remove expired results even for videos the user hasn't revisited. */
+export async function pruneSponsorSkipperCache() {
+  const db = await openCacheDb()
+  if (!db) { return }
+  const tx = db.transaction(CACHE_STORE_NAME, 'readwrite')
+  const index = tx.objectStore(CACHE_STORE_NAME).index('updatedAt')
+  const now = Date.now()
+  for (const range of [IDBKeyRange.upperBound(now - CACHE_TTL_MS), IDBKeyRange.lowerBound(now, true)]) {
+    const request = index.openCursor(range)
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (cursor) {
+        cursor.delete()
+        cursor.continue()
+      }
+    }
+  }
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error)
   })
 }
 
@@ -439,6 +480,7 @@ async function ensureWorkerInitialized(backend, throttleMode, modelVersion) {
  *   } | null,
  *   backend?: 'auto' | 'webgpu' | 'wasm',
  *   throttleMode?: 'quiet' | 'balanced' | 'fast' | 'full' | 'eco',
+ *   cacheEnabled?: boolean,
  *   sponsorThreshold?: number,
  *   otherThreshold?: number,
  *   signal?: AbortSignal,
@@ -482,6 +524,7 @@ export async function scanVideoWithSponsorSkipperNet({
   audioScanStream,
   backend = 'auto',
   throttleMode = 'quiet',
+  cacheEnabled = true,
   sponsorThreshold = 0.85,
   otherThreshold = 0.65,
   signal,
@@ -492,6 +535,7 @@ export async function scanVideoWithSponsorSkipperNet({
     return []
   }
 
+  const generation = cacheGeneration
   const safeSponsorTh = Number.isFinite(Number(sponsorThreshold)) ? Number(sponsorThreshold) : 0.85
   const safeOtherTh = Number.isFinite(Number(otherThreshold)) ? Number(otherThreshold) : 0.65
   const safeDuration = Number.isFinite(Number(durationSec)) && Number(durationSec) > 0
@@ -532,9 +576,9 @@ export async function scanVideoWithSponsorSkipperNet({
   const cacheKey = buildCacheKey(videoId, cid, activeModelVersion, safeSponsorTh, safeOtherTh)
 
   // 2. Instant 0ms IndexedDB cache lookup (7-day TTL, version-scoped)
-  const cached = await readCachedSegments(cacheKey)
+  const cached = cacheEnabled ? await readCachedSegments(cacheKey) : null
   if (signal?.aborted) return []
-  if (cached) {
+  if (cached && generation === cacheGeneration) {
     const guarded = applyFullVideoGuardrail(cached.segments, safeDuration)
     onProgress?.({
       percent: 100,
@@ -576,6 +620,7 @@ export async function scanVideoWithSponsorSkipperNet({
   const jobState = {
     jobId,
     cancelled: false,
+    finished: false,
     lastPercent: 0,
     backend: workerActiveBackend,
     latestSegments: [],
@@ -588,7 +633,7 @@ export async function scanVideoWithSponsorSkipperNet({
   activeJobs.set(jobId, jobState)
 
   const cancelJob = () => {
-    if (jobState.cancelled) return
+    if (jobState.cancelled || jobState.finished) return
     jobState.cancelled = true
     activeJobs.delete(jobId)
     try {
@@ -738,6 +783,7 @@ export async function scanVideoWithSponsorSkipperNet({
     })
 
     const finishRes = await finishDone
+    jobState.finished = true
     if (jobState.cancelled || signal?.aborted || finishRes?.cancelled) {
       onProgress?.({
         percent: jobState.lastPercent,
@@ -756,14 +802,16 @@ export async function scanVideoWithSponsorSkipperNet({
     )
 
     // 7. Write final segments to 7-day IndexedDB cache (scoped by activeModelVersion)
-    await writeCachedSegments({
-      cacheKey,
-      videoId,
-      cid,
-      modelVersion: activeModelVersion,
-      backend: finishRes.backend || jobState.backend || workerActiveBackend,
-      segments: finalSegments,
-    })
+    if (cacheEnabled && generation === cacheGeneration) {
+      await writeCachedSegments({
+        cacheKey,
+        videoId,
+        cid,
+        modelVersion: activeModelVersion,
+        backend: finishRes.backend || jobState.backend || workerActiveBackend,
+        segments: finalSegments,
+      }, generation)
+    }
 
     return finalSegments
   } catch (err) {
@@ -785,6 +833,8 @@ export async function scanVideoWithSponsorSkipperNet({
     return jobState.latestSegments
   } finally {
     signal?.removeEventListener('abort', cancelJob)
+    // Extraction errors and empty audio streams never reach finish-job.
+    cancelJob()
     activeJobs.delete(jobId)
   }
 }

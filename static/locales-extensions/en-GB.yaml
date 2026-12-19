@@ -1,4 +1,8 @@
 Settings:
+  Model Manager:
+    Import Files: Import ZIP or files
+    Import Folder: Import folder
+    Unsupported Release: 'This app version does not support release {version}.'
   CdnAccelerator:
     Section Title: CDN Accelerator
     Description: Automatically monitors Bilibili video CDN throughput and switches to faster UPOS mirrors only when playback stalls or falls behind, without breaking overseas playback.
@@ -66,7 +70,6 @@ Settings:
     Downloading: Downloading...
     Verifying: Verifying SHA-256...
     Extracting: Extracting engine files...
-    Import Local: Import Local ZIP / Folder
     Delete Engine: Delete Engine
     Custom Mirror Placeholder: Optional custom engine mirror URL (https://...)
     Download Success: Framegen engine installed successfully

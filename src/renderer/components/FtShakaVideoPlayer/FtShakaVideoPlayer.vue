@@ -292,11 +292,7 @@ import { StatsButton } from './player-components/StatsButton.js'
 import { TheatreModeButton } from './player-components/TheatreModeButton.js'
 
 import { KeyboardShortcuts } from '../../../constants.js'
-import {
-  rankBiliCdnUrls,
-  recordBiliCdnSample,
-  resizeBiliImage
-} from '../../helpers/api/bilibili.js'
+import { resizeBiliImage } from '../../helpers/api/bilibili.js'
 import {
   deduplicateAudioTracks,
   findMostSimilarAudioBandwidth,
@@ -327,6 +323,7 @@ import {
 } from '../../helpers/danmakuFlashDrop.js'
 import { scanVideoWithSponsorSkipperNet } from '../../helpers/sponsorskippernet/index.js'
 import { createCdnAcceleratorSession } from '../../helpers/cdnAccelerator/index.js'
+import { registerCdnNetworkFilters } from '../../helpers/cdnAccelerator/shakaNetwork.js'
 
 const props = defineProps({
   format: {
@@ -470,234 +467,6 @@ const USE_OVERFLOW_MENU_WIDTH_THRESHOLD = 634
 
 const TrackLabelFormat = shaka.ui.Overlay.TrackLabelFormat
 const { Severity: ErrorSeverity, Category: ErrorCategory, Code: ErrorCode } = shaka.util.Error
-const RequestType = shaka.net.NetworkingEngine.RequestType
-
-const BILI_RANGE_PLUGIN_KEY = Symbol.for('freemikufans.shaka.biliRangePluginRegistered')
-const BILI_RANGE_ATTEMPTS_KEY = Symbol.for('freemikufans.shaka.biliRangeBugAttempts')
-const BILI_CDN_SESSIONS_KEY = Symbol.for('freemikufans.shaka.requestCdnSessions')
-const BILI_RACE_ABORTS_KEY = Symbol.for('freemikufans.shaka.raceAbortedAttempts')
-
-/** @type {WeakMap<object, number>} */
-const rangeBugReportedAttempts = (
-  shaka.net.NetworkingEngine[BILI_RANGE_ATTEMPTS_KEY] ??= new WeakMap()
-)
-
-/** @type {WeakMap<object, any>} */
-const requestCdnSessions = (
-  shaka.net.NetworkingEngine[BILI_CDN_SESSIONS_KEY] ??= new WeakMap()
-)
-
-/** @type {WeakMap<object, number>} */
-const raceAbortedAttempts = (
-  shaka.net.NetworkingEngine[BILI_RACE_ABORTS_KEY] ??= new WeakMap()
-)
-
-/**
- * @param {string | null | undefined} url
- * @returns {boolean}
- */
-function isHttpUri(url) {
-  return typeof url === 'string' && /^(?:https?:)?\/\//i.test(url.trim())
-}
-
-/**
- * @param {string | null | undefined} url
- * @returns {string}
- */
-function extractHostname(url) {
-  if (!isHttpUri(url)) { return '' }
-  try {
-    const normalized = url.trim().startsWith('//') ? `https:${url.trim()}` : url.trim()
-    return new URL(normalized).hostname.toLowerCase()
-  } catch {
-    return ''
-  }
-}
-
-/**
- * @param {Record<string, string> | null | undefined} headers
- * @param {string} name
- * @returns {string | undefined}
- */
-function getHeaderCaseInsensitive(headers, name) {
-  if (!headers || typeof headers !== 'object') { return undefined }
-  if (Object.hasOwn(headers, name)) { return headers[name] }
-  const lower = name.toLowerCase()
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === lower) {
-      return value
-    }
-  }
-  return undefined
-}
-
-/**
- * @param {Record<string, string> | null | undefined} headers
- * @returns {number}
- */
-function parseExpectedRangeBytes(headers) {
-  const range = getHeaderCaseInsensitive(headers, 'range')
-  if (typeof range !== 'string') { return 0 }
-  const match = /^bytes=(\d+)-(\d+)$/i.exec(range.trim())
-  if (!match) { return 0 }
-  const start = Number.parseInt(match[1], 10)
-  const end = Number.parseInt(match[2], 10)
-  return (Number.isFinite(start) && Number.isFinite(end) && end >= start)
-    ? (end - start + 1)
-    : 0
-}
-
-/**
- * Wraps Shaka's HttpFetchPlugin to abort full-file HTTP 200 OK responses to
- * byte-Range segment requests at header arrival (avoiding multi-hundred-MB
- * stalls on Akamai h3) and surface a RECOVERABLE error inside NetworkingEngine's
- * retry loop so Shaka immediately fails over to the backup CDN mirror.
- *
- * @param {string} uri
- * @param {shaka.extern.Request} request
- * @param {shaka.net.NetworkingEngine.RequestType} requestType
- * @param {shaka.extern.ProgressUpdated} progressUpdated
- * @param {shaka.extern.HeadersReceived} headersReceived
- * @param {shaka.extern.SchemePluginConfig} config
- * @returns {shaka.util.AbortableOperation<shaka.extern.Response>}
- */
-function biliRangeAwareHttpPlugin(uri, request, requestType, progressUpdated, headersReceived, config) {
-  const expectedRangeBytes = requestType === RequestType.SEGMENT
-    ? parseExpectedRangeBytes(request.headers)
-    : 0
-
-  if (expectedRangeBytes <= 0) {
-    return shaka.net.HttpFetchPlugin.parse(uri, request, requestType, progressUpdated, headersReceived, config)
-  }
-
-  let rangeBugDetected = false
-  let abortedByRace = false
-  let settled = false
-  let lastHeaders = null
-  let innerOp = null
-  const startedAt = Date.now()
-  const cdnSession = requestCdnSessions.get(request) ?? null
-
-  const onStuckWinner = ({ winnerUrl } = {}) => {
-    if (settled || rangeBugDetected || abortedByRace || !winnerUrl || (request.attempt ?? 0) !== 0) {
-      return
-    }
-    abortedByRace = true
-    if (Array.isArray(request.uris) && request.uris.length > 0) {
-      const nextSlot = ((request.attempt ?? 0) + 1) % request.uris.length
-      request.uris[nextSlot] = winnerUrl
-    }
-    raceAbortedAttempts.set(request, request.attempt ?? 0)
-    innerOp?.abort()
-  }
-
-  const wrappedHeadersReceived = (headers) => {
-    lastHeaders = headers
-    const contentRange = getHeaderCaseInsensitive(headers, 'content-range')
-    if (!contentRange) {
-      const rawLength = getHeaderCaseInsensitive(headers, 'content-length')
-      const contentLength = rawLength != null ? Number.parseInt(String(rawLength), 10) : NaN
-      const contentType = String(getHeaderCaseInsensitive(headers, 'content-type') || '').toLowerCase()
-      const isTextError = contentType.startsWith('text/') || contentType.includes('xml') || contentType.includes('json')
-
-      if (!isTextError && Number.isFinite(contentLength) && contentLength > Math.max(expectedRangeBytes * 2, 65536)) {
-        rangeBugDetected = true
-        const host = extractHostname(uri)
-        if (host) {
-          recordBiliCdnSample(host, { failed: true, rangeBug: true })
-        }
-        cdnSession?.onFailure?.(uri, { rangeBug: true, status: 200 })
-        rangeBugReportedAttempts.set(request, request.attempt)
-        innerOp?.abort()
-        return
-      }
-    }
-
-    cdnSession?.onHeaders?.(uri, headers)
-
-    if (headersReceived) {
-      headersReceived(headers)
-    }
-  }
-
-  const wrappedProgressUpdated = (timeElapsedMs, bytesLoaded, numBytesRemaining) => {
-    if (progressUpdated) {
-      progressUpdated(timeElapsedMs, bytesLoaded, numBytesRemaining)
-    }
-    if (!cdnSession || settled || rangeBugDetected || abortedByRace) { return }
-
-    const totalBytes = bytesLoaded + Math.max(0, numBytesRemaining || 0) || expectedRangeBytes
-    cdnSession.onProgress?.(
-      uri,
-      bytesLoaded,
-      totalBytes,
-      Math.max(1, Date.now() - startedAt),
-      lastHeaders,
-      { attempt: request.attempt ?? 0, uris: request.uris, onStuckWinner }
-    )
-  }
-
-  innerOp = shaka.net.HttpFetchPlugin.parse(
-    uri,
-    request,
-    requestType,
-    wrappedProgressUpdated,
-    wrappedHeadersReceived,
-    config
-  )
-
-  return innerOp.chain((response) => {
-    settled = true
-    if (rangeBugDetected) {
-      throw new shaka.util.Error(
-        ErrorSeverity.RECOVERABLE,
-        ErrorCategory.NETWORK,
-        ErrorCode.BAD_HTTP_STATUS,
-        uri,
-        200
-      )
-    }
-    if (abortedByRace) {
-      throw new shaka.util.Error(
-        ErrorSeverity.RECOVERABLE,
-        ErrorCategory.NETWORK,
-        ErrorCode.TIMEOUT,
-        uri
-      )
-    }
-    return response
-  }, (err) => {
-    settled = true
-    if (rangeBugDetected) {
-      throw new shaka.util.Error(
-        ErrorSeverity.RECOVERABLE,
-        ErrorCategory.NETWORK,
-        ErrorCode.BAD_HTTP_STATUS,
-        uri,
-        200
-      )
-    }
-    if (abortedByRace) {
-      throw new shaka.util.Error(
-        ErrorSeverity.RECOVERABLE,
-        ErrorCategory.NETWORK,
-        ErrorCode.TIMEOUT,
-        uri
-      )
-    }
-    throw err
-  })
-}
-
-function ensureBiliRangePluginRegistered() {
-  if (shaka.net.NetworkingEngine[BILI_RANGE_PLUGIN_KEY]) { return }
-  if (!shaka.net.HttpFetchPlugin?.isSupported?.()) { return }
-
-  const priority = shaka.net.NetworkingEngine.PluginPriority.APPLICATION
-  shaka.net.NetworkingEngine.registerScheme('https', biliRangeAwareHttpPlugin, priority, true)
-  shaka.net.NetworkingEngine.registerScheme('http', biliRangeAwareHttpPlugin, priority, true)
-  shaka.net.NetworkingEngine[BILI_RANGE_PLUGIN_KEY] = true
-}
 
 const { locale, t } = useI18n()
 
@@ -910,13 +679,17 @@ function setCdnPanelOpen(open) {
 }
 
 async function handleCdnManualProbe() {
-  if (!activeCdnSession) { return }
+  const session = activeCdnSession
+  if (!session) { return }
   try {
-    await activeCdnSession.manualProbe()
-    cdnSnapshot.value = activeCdnSession.getSnapshot()
+    const result = await session.manualProbe()
+    if (session !== activeCdnSession || !result.ok) { return }
+    cdnSnapshot.value = session.getSnapshot()
     showToast(t('Video.Player.CdnAccelerator.Test Complete'))
   } catch (err) {
-    console.warn('CDN Accelerator manual probe failed:', err)
+    if (session === activeCdnSession) {
+      console.warn('CDN Accelerator manual probe failed:', err)
+    }
   }
 }
 
@@ -1614,6 +1387,7 @@ async function startSponsorSkipperNetScan(generation) {
       cid: props.cid,
       durationSec: getEffectiveVideoDuration(),
       audioScanStream: props.audioScanStream,
+      cacheEnabled: store.getters.getRememberHistory,
       backend: sponsorSkipperNetBackend.value,
       throttleMode: sponsorSkipperNetThrottleMode.value,
       sponsorThreshold: sponsorSkipperNetSponsorThreshold.value,
@@ -1740,9 +1514,9 @@ const activeMuteBadgeText = computed(() => {
 })
 
 const activePromptDisplay = computed(() => {
-  const prompt = sponsorUiState.activePrompt
-  if (!prompt) { return null }
-  const seg = prompt.segment ?? prompt
+  // The controller returns the normalized segment directly. BSB's nested
+  // "segment" is only the raw [start, end] pair.
+  const seg = sponsorUiState.activePrompt
   if (!seg) { return null }
 
   const isFlashDrop = Boolean(seg.isFlashDrop || seg.source === 'flashDrop' || seg.category === 'flash_drop')
@@ -1761,10 +1535,8 @@ const activePromptDisplay = computed(() => {
 
 const activePoiDisplay = computed(() => {
   if (!hasLoaded.value || poiPillDismissed.value) { return null }
-  const raw = sponsorUiState.activePoi
-  const seg = raw
-    ? (raw.segment ?? raw)
-    : mergedSponsorSegments.value.find((item) => item.actionType === 'poi' || item.category === 'poi_highlight')
+  const seg = sponsorUiState.activePoi ??
+    mergedSponsorSegments.value.find((item) => item.actionType === 'poi' || item.category === 'poi_highlight')
   if (!seg) { return null }
 
   const startTime = Number(seg.startTime ?? 0)
@@ -1786,17 +1558,13 @@ const showSponsorOverlayContainer = computed(() => {
 })
 
 function handleAcceptSponsorPrompt() {
-  const prompt = sponsorUiState.activePrompt
-  if (!prompt) { return }
-  const seg = prompt.segment ?? prompt
-  sponsorController.acceptPrompt(seg?.uuid)
+  sponsorController.acceptPrompt()
 }
 
 function handleDismissSponsorPrompt() {
   const prompt = sponsorUiState.activePrompt
   if (!prompt) { return }
-  const seg = prompt.segment ?? prompt
-  sponsorController.dismissPrompt(seg?.uuid)
+  sponsorController.dismissPrompt(prompt.uuid)
 }
 
 /**
@@ -1819,10 +1587,9 @@ function handleJumpToNextSegment() {
   if (!video.value || !canSeek()) { return }
   const jumped = sponsorController.jumpToNextSegment(video.value.currentTime)
   if (jumped && typeof jumped === 'object') {
-    const seg = jumped.segment ?? jumped
-    if (seg?.category) {
+    if (jumped.category) {
       showValueChange(
-        t('Video.Player.Jumped to segment', { segmentCategory: translateSponsorBlockCategory(seg.category) }),
+        t('Video.Player.Jumped to segment', { segmentCategory: translateSponsorBlockCategory(jumped.category) }),
         'step-forward'
       )
     }
@@ -1835,10 +1602,9 @@ function handleJumpToPrevSegment() {
   if (!video.value || !canSeek()) { return }
   const jumped = sponsorController.jumpToPrevSegment(video.value.currentTime)
   if (jumped && typeof jumped === 'object') {
-    const seg = jumped.segment ?? jumped
-    if (seg?.category) {
+    if (jumped.category) {
       showValueChange(
-        t('Video.Player.Jumped to segment', { segmentCategory: translateSponsorBlockCategory(seg.category) }),
+        t('Video.Player.Jumped to segment', { segmentCategory: translateSponsorBlockCategory(jumped.category) }),
         'step-backward'
       )
     }
@@ -1983,10 +1749,7 @@ function clearAbrHeightRestriction(restoreElementSize = false) {
  * @param {shaka.Player} playerInstance
  */
 function setupBiliNetworkingFilters(playerInstance) {
-  ensureBiliRangePluginRegistered()
-
-  const networkingEngine = playerInstance.getNetworkingEngine()
-  if (!networkingEngine) { return }
+  if (!playerInstance.getNetworkingEngine()) { return }
 
   destroyCdnSession()
   const cdnSession = createCdnAcceleratorSession({
@@ -2026,105 +1789,7 @@ function setupBiliNetworkingFilters(playerInstance) {
   activeCdnSession = cdnSession
   cdnSnapshot.value = cdnSession.getSnapshot()
 
-  const rangeSegmentRequests = new WeakSet()
-
-  networkingEngine.registerRequestFilter((type, request) => {
-    if (type !== RequestType.SEGMENT) { return }
-    if (!Array.isArray(request.uris) || !request.uris.some(isHttpUri)) { return }
-
-    requestCdnSessions.set(request, cdnSession)
-
-    // Only reorder on attempt 0 so retries iterate through backup mirrors instead of
-    // re-selecting a freshly penalized host at index `attempt % uris.length`.
-    if (!request.attempt && Array.isArray(request.uris) && request.uris.length > 0) {
-      const prepared = cdnSession.prepareRequestUris(request.uris, 0)
-      if (Array.isArray(prepared) && prepared.length > 0) {
-        request.uris = prepared
-      } else if (request.uris.length > 1) {
-        const ranked = rankBiliCdnUrls(request.uris)
-        if (Array.isArray(ranked) && ranked.length > 0) {
-          request.uris = ranked
-        }
-      }
-    }
-
-    if (getHeaderCaseInsensitive(request.headers, 'range')) {
-      rangeSegmentRequests.add(request)
-    }
-  })
-
-  networkingEngine.registerResponseFilter((type, response) => {
-    if (type !== RequestType.SEGMENT) { return }
-
-    const responseUri = response.uri || response.originalUri
-    if (!isHttpUri(responseUri)) { return }
-    const host = extractHostname(responseUri)
-    const origRequest = response.originalRequest
-    const sentRange = Boolean(
-      (origRequest && rangeSegmentRequests.has(origRequest)) ||
-      getHeaderCaseInsensitive(origRequest?.headers, 'range')
-    )
-
-    if (sentRange && response.status === 200 && !getHeaderCaseInsensitive(response.headers, 'content-range')) {
-      if (host) {
-        recordBiliCdnSample(host, { failed: true, rangeBug: true })
-      }
-      cdnSession.onFailure(responseUri, { rangeBug: true, status: 200 })
-      throw new shaka.util.Error(
-        ErrorSeverity.RECOVERABLE,
-        ErrorCategory.NETWORK,
-        ErrorCode.BAD_HTTP_STATUS,
-        response.uri,
-        200
-      )
-    }
-
-    if ((response.status === 206 || response.status === 200) && response.data?.byteLength > 0 && response.timeMs > 0) {
-      cdnSession.onComplete(responseUri, response.data.byteLength, response.timeMs, response.headers)
-      if (host) {
-        const ttfbMs = origRequest?.timeToFirstByte > 0 ? origRequest.timeToFirstByte : response.timeMs
-        // Only compute throughput on substantial payloads (>= 128 KiB) so tiny RTT-bound
-        // init/sidx/audio chunks do not drag a low-TTFB mirror below untouched priors.
-        const sample = { ttfbMs }
-        if (response.data.byteLength >= 131_072) {
-          sample.bytesPerSec = (response.data.byteLength / response.timeMs) * 1000
-        }
-        recordBiliCdnSample(host, sample)
-      }
-    }
-  })
-
-  playerInstance.addEventListener('downloadfailed', (event) => {
-    if (event.requestType !== RequestType.SEGMENT) { return }
-    // Intentional Shaka cancellations (seek, ABR switch, player unmount) are not CDN errors;
-    // rangeBug and race-aborted paths throw BAD_HTTP_STATUS / TIMEOUT instead.
-    if (event.error?.code === ErrorCode.OPERATION_ABORTED) { return }
-
-    const req = event.request
-    if (req && rangeBugReportedAttempts.get(req) === req.attempt) { return }
-
-    const uris = req?.uris
-    const attempt = req?.attempt ?? 0
-    const failedUri = (Array.isArray(uris) && uris.length > 0 ? uris[attempt % uris.length] : '') ||
-      (typeof event.error?.data?.[0] === 'string' ? event.error.data[0] : '')
-    if (!isHttpUri(failedUri)) { return }
-
-    if (req && raceAbortedAttempts.get(req) === req.attempt) {
-      cdnSession.onFailure(failedUri, { abortedByRace: true })
-      return
-    }
-
-    cdnSession.onFailure(failedUri, {
-      rangeBug: false,
-      abortedByRace: false,
-      status: event.error?.data?.[1]
-    })
-
-    const host = extractHostname(failedUri)
-    if (host) {
-      recordBiliCdnSample(host, { failed: true })
-    }
-  })
+  registerCdnNetworkFilters(shaka, playerInstance, cdnSession)
 }
 
 // #endregion player config

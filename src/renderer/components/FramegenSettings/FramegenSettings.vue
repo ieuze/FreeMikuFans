@@ -116,12 +116,19 @@
               @click="handleCheckFramegenUpdate"
             />
             <FtButton
-              :label="t('Settings.Framegen.Import Local')"
+              :label="t('Settings.Model Manager.Import Files')"
+              text-color="var(--primary-text-color)"
+              background-color="var(--card-bg-color)"
+              :disabled="isModelBusy"
+              @click="handleImportFramegenModel('auto')"
+            />
+            <FtButton
+              :label="t('Settings.Model Manager.Import Folder')"
               :icon="['fas', 'folder-open']"
               text-color="var(--primary-text-color)"
               background-color="var(--card-bg-color)"
               :disabled="isModelBusy"
-              @click="handleImportFramegenModel"
+              @click="handleImportFramegenModel('folder')"
             />
             <FtButton
               v-if="modelStatus?.installed && modelStatus?.source !== 'bundled'"
@@ -445,6 +452,7 @@ async function handleCheckFramegenUpdate() {
   }
 
   isCheckingUpdate.value = true
+  updateInfo.value = null
   try {
     const result = await window.ftElectron.framegenModelCheckUpdate({ force: true })
     if (!result?.ok) {
@@ -455,7 +463,9 @@ async function handleCheckFramegenUpdate() {
     }
 
     updateInfo.value = result
-    if (result.updateAvailable && result.compatible !== false) {
+    if (!result.compatible) {
+      showToast(t('Settings.Model Manager.Unsupported Release', { version: result.latestVersion }))
+    } else if (result.updateAvailable) {
       showToast(t('Settings.Framegen.Update Available', { version: result.latestVersion }))
     } else {
       const version = result.currentVersion || result.latestVersion || ''
@@ -519,14 +529,15 @@ function handleUpdateFramegenModel() {
   })
 }
 
-async function handleImportFramegenModel() {
+/** @param {'auto' | 'folder'} mode */
+async function handleImportFramegenModel(mode) {
   if (!USING_ELECTRON || typeof window.ftElectron?.framegenModelImport !== 'function' || isModelBusy.value) {
     return
   }
 
   isModelActionPending.value = true
   try {
-    const result = await window.ftElectron.framegenModelImport({ mode: 'auto' })
+    const result = await window.ftElectron.framegenModelImport({ mode })
     if (result?.canceled) { return }
     if (result?.ok) {
       await resetFramegenEngine()

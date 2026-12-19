@@ -290,6 +290,7 @@ function normalizeCommentForView(comment, isPinnedOverride = false) {
     isHearted: Boolean(comment.isHearted),
     isOwner: Boolean(comment.isOwner || (props.channelId && authorId === String(props.channelId))),
     hasGoodsLink: Boolean(comment.hasGoodsLink),
+    linkText: comment.linkText,
     numReplies: Number(comment.numReplies ?? comment.replyCount ?? 0),
     replies: Array.isArray(comment.replies)
       ? comment.replies.map((reply) => normalizeCommentForView(reply, false))

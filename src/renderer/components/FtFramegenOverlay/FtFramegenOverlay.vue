@@ -436,6 +436,9 @@ function teardownPerVideo() {
 
 function resetPipeline(hideNow) {
   const now = performance.now()
+  // The last planner verdict is only valid for the previous source/display timing.
+  // Both capture and the planner tick are suspended while this flag is set.
+  sourceMatchesDisplay.value = false
   sourceGen++
   resetSlots()
   poolDims = null
@@ -1315,9 +1318,7 @@ function handleVideoSeeked() {
 
 function handleVideoPlay() {
   pausedFrameStepping.value = false
-  if (running && !getPassthroughReason()) {
-    resetPipeline(false)
-  }
+  handleVideoRateChange()
 }
 
 function handleVideoPause() {
@@ -1341,6 +1342,7 @@ function handleVideoRateChange() {
   if (!running) {
     return
   }
+  sourceMatchesDisplay.value = false
   const passthroughReason = getPassthroughReason()
   if (passthroughReason) {
     hideCanvasInstant()
@@ -1356,6 +1358,9 @@ function handleVideoEmptied() {
 }
 
 function handleFullscreenChange() {
+  if (running && sourceMatchesDisplay.value) {
+    resetPipeline(true)
+  }
   if (pacer) {
     try { pacer.modeChange(performance.now()) } catch {}
   }
@@ -1533,10 +1538,7 @@ watch([targetRate, qualitySetting, animeMode, subtitleProtection], () => {
     return
   }
   streamKey = ''
-  poolDims = null
-  pacerKey = ''
-  ensurePacer(performance.now())
-  pacer?.reset(performance.now())
+  resetPipeline(true)
 })
 
 watch(compareSplitEnabled, (enabledSplit) => {
@@ -1551,6 +1553,7 @@ onMounted(() => {
   }
 
   document.addEventListener('fullscreenchange', handleFullscreenChange)
+  window.addEventListener('resize', handleFullscreenChange)
 
   if (typeof ResizeObserver === 'function' && overlayRoot.value) {
     resizeObserver = new ResizeObserver(() => {
@@ -1579,6 +1582,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   detachVideoListeners(props.videoElement)
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
+  window.removeEventListener('resize', handleFullscreenChange)
   window.removeEventListener('pointermove', handleComparePointerMove)
   window.removeEventListener('pointerup', handleComparePointerUp)
   window.removeEventListener('pointercancel', handleComparePointerUp)

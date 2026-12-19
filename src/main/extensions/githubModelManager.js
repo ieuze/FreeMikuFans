@@ -333,8 +333,41 @@ export function extractFilesFromZipBuffer(input, {
   return extractedFiles
 }
 
+// Each model has its own publication lock. Readers and cache writers must not
+// observe (or recreate) the target between the two directory renames on Windows.
+const directoryLocks = new Map()
+
+async function withModelDirectory(targetDir, operation) {
+  const previous = directoryLocks.get(targetDir)
+  const { promise, resolve } = Promise.withResolvers()
+  directoryLocks.set(targetDir, promise)
+  try {
+    await previous
+    const backupDir = `${targetDir}.fmf-previous`
+    // Recover an interrupted publish, including one where rollback itself failed.
+    if (await asyncFs.stat(backupDir).catch(err => {
+      if (err.code !== 'ENOENT') { throw err }
+      return null
+    })) {
+      try {
+        await asyncFs.stat(targetDir)
+      } catch (err) {
+        if (err.code !== 'ENOENT') { throw err }
+        await asyncFs.rename(backupDir, targetDir)
+      }
+    }
+    return await operation(backupDir)
+  } finally {
+    if (directoryLocks.get(targetDir) === promise) {
+      directoryLocks.delete(targetDir)
+    }
+    resolve()
+  }
+}
+
 /**
- * Atomically writes all required files and `meta.json` into `targetDir` via a sibling staging directory.
+ * Publish all required files and `meta.json` together. Keep the previous
+ * installation intact until the entire new directory is in place.
  * @param {string} targetDir
  * @param {Map<string, Buffer>} fileMap
  * @param {{
@@ -359,9 +392,8 @@ export async function installFilesAtomically(targetDir, fileMap, {
     validateFiles(fileMap)
   }
 
-  await asyncFs.mkdir(targetDir, { recursive: true })
-  const stagingDir = path.join(targetDir, `.staging-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
-  await asyncFs.mkdir(stagingDir, { recursive: true })
+  await asyncFs.mkdir(path.dirname(targetDir), { recursive: true })
+  const stagingDir = await asyncFs.mkdtemp(`${targetDir}.fmf-staging-`)
 
   try {
     for (const filename of requiredFiles) {
@@ -376,13 +408,27 @@ export async function installFilesAtomically(targetDir, fileMap, {
       )
     }
 
-    for (const filename of requiredFiles) {
-      await asyncFs.rename(path.join(stagingDir, filename), path.join(targetDir, filename))
-    }
-
-    if (meta && typeof meta === 'object') {
-      await asyncFs.rename(path.join(stagingDir, META_FILENAME), path.join(targetDir, META_FILENAME))
-    }
+    await withModelDirectory(targetDir, async (backupDir) => {
+      // An old backup alongside an active target means a prior publish completed.
+      await asyncFs.rm(backupDir, { recursive: true, force: true })
+      await asyncFs.copyFile(path.join(targetDir, UPDATE_CACHE_FILENAME), path.join(stagingDir, UPDATE_CACHE_FILENAME)).catch(() => {})
+      let hasBackup = false
+      try {
+        await asyncFs.rename(targetDir, backupDir)
+        hasBackup = true
+      } catch (err) {
+        if (err.code !== 'ENOENT') { throw err }
+      }
+      try {
+        await asyncFs.rename(stagingDir, targetDir)
+      } catch (err) {
+        if (hasBackup) { await asyncFs.rename(backupDir, targetDir) }
+        throw err
+      }
+      if (hasBackup) {
+        await asyncFs.rm(backupDir, { recursive: true, force: true }).catch(() => {})
+      }
+    })
   } finally {
     await asyncFs.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
   }
@@ -805,10 +851,25 @@ export function createGithubModelManager(spec, {
   const allowedFileSet = new Set(spec.requiredFiles)
   const maxArchiveBytes = spec.maxArchiveBytes || DEFAULT_MAX_ARCHIVE_BYTES
   const maxFileBytes = spec.maxFileBytes || DEFAULT_MAX_FILE_BYTES
-  const officialReleasePrefix = `https://github.com/${spec.repo}/releases/download/`
   const releasesLatestUrl = `https://api.github.com/repos/${spec.repo}/releases/latest`
 
   let isDownloading = false
+  let modificationPending = false
+
+  // Reserve the operation before awaiting release metadata or a native dialog.
+  function exclusive(action) {
+    return async (...args) => {
+      if (modificationPending) {
+        return { ok: false, error: 'Another model operation is in progress' }
+      }
+      modificationPending = true
+      try {
+        return await action(...args)
+      } finally {
+        modificationPending = false
+      }
+    }
+  }
 
   function getUserModelDir() {
     return path.join(app.getPath('userData'), 'models', spec.userDataSubdir)
@@ -868,11 +929,21 @@ export function createGithubModelManager(spec, {
     let allPresent = true
     let totalBytes = 0
 
+    const meta = await readMetaJson(dirPath)
+    // Legacy mirror installs recorded a self-computed digest even when there
+    // was no trusted value to compare it with. Keep those files on disk, but
+    // require a verified reinstall unless the archive matches our built-in pin.
+    if (meta?.source === 'custom-mirror' && meta.sha256 !== spec.fallbackSha256 &&
+        meta.verification !== 'pinned-sha256' && meta.verification !== 'github-release-sha256') {
+      allPresent = false
+    }
     for (const filename of spec.requiredFiles) {
       const filePath = path.join(dirPath, filename)
       try {
         const stat = await asyncFs.stat(filePath)
-        const exists = stat.isFile() && stat.size > 0
+        const expectedSize = meta?.files?.[filename]?.size
+        const exists = stat.isFile() && stat.size > 0 && stat.size <= maxFileBytes &&
+          (expectedSize == null || expectedSize === stat.size)
         const size = exists ? stat.size : 0
         files[filename] = { exists, size }
         if (exists) {
@@ -886,8 +957,7 @@ export function createGithubModelManager(spec, {
       }
     }
 
-    const meta = allPresent ? await readMetaJson(dirPath) : null
-    return { allPresent, totalBytes, files, meta }
+    return { allPresent, totalBytes, files, meta: allPresent ? meta : null }
   }
 
   /**
@@ -897,9 +967,10 @@ export function createGithubModelManager(spec, {
   async function resolveActiveInstallation() {
     const userDir = getUserModelDir()
     const userCheck = await inspectModelDirectory(userDir)
-    const userVersion = typeof userCheck.meta?.version === 'string' && userCheck.meta.version.trim().length > 0
-      ? userCheck.meta.version.trim()
-      : spec.fallbackVersion
+    // Older local imports of framegen-chrome.zip had no version in the filename.
+    const userVersion = userCheck.meta?.sha256 === spec.fallbackSha256
+      ? spec.fallbackVersion
+      : userCheck.meta?.version || spec.fallbackVersion
 
     const bundledDir = resolveBundledDir()
     const bundledCheck = bundledDir ? await inspectModelDirectory(bundledDir) : null
@@ -946,7 +1017,7 @@ export function createGithubModelManager(spec, {
    * @returns {Promise<ModelStatus>}
    */
   async function getStatus() {
-    const active = await resolveActiveInstallation()
+    const active = await withModelDirectory(getUserModelDir(), resolveActiveInstallation)
     const meta = active.check.meta
     return {
       installed: active.installed,
@@ -986,11 +1057,13 @@ export function createGithubModelManager(spec, {
   async function writeUpdateCache(cacheObj) {
     try {
       const userDir = getUserModelDir()
-      await asyncFs.mkdir(userDir, { recursive: true })
-      const cachePath = path.join(userDir, UPDATE_CACHE_FILENAME)
-      const tmpPath = `${cachePath}.tmp-${Date.now()}`
-      await asyncFs.writeFile(tmpPath, JSON.stringify(cacheObj, null, 2), 'utf8')
-      await asyncFs.rename(tmpPath, cachePath)
+      await withModelDirectory(userDir, async () => {
+        await asyncFs.mkdir(userDir, { recursive: true })
+        const cachePath = path.join(userDir, UPDATE_CACHE_FILENAME)
+        const tmpPath = `${cachePath}.tmp-${Date.now()}`
+        await asyncFs.writeFile(tmpPath, JSON.stringify(cacheObj, null, 2), 'utf8')
+        await asyncFs.rename(tmpPath, cachePath)
+      })
     } catch {
       // Non-fatal cache write failure
     }
@@ -999,14 +1072,14 @@ export function createGithubModelManager(spec, {
   /**
    * Converts a GitHub release object + resolved SHA-256 into a `ModelUpdateCheckResult`.
    * @param {any} release
-   * @param {string | null} currentVersion
-   * @param {boolean} isInstalled
+   * @param {ModelStatus} status
    * @param {string} checkedAt
    * @param {boolean} fromCache
    * @param {string | null} cachedSha256
    * @returns {Promise<ModelUpdateCheckResult>}
    */
-  async function buildUpdateResultFromRelease(release, currentVersion, isInstalled, checkedAt, fromCache, cachedSha256 = null) {
+  async function buildUpdateResultFromRelease(release, status, checkedAt, fromCache, cachedSha256 = null) {
+    let currentVersion = status.installed ? status.version : null
     const latestVersion = typeof release?.tag_name === 'string' ? release.tag_name.trim() : null
     const releaseUrl = typeof release?.html_url === 'string' ? release.html_url : null
     const publishedAt = typeof release?.published_at === 'string' ? release.published_at : null
@@ -1082,17 +1155,14 @@ export function createGithubModelManager(spec, {
     }
 
     const latestParsed = parseSemver(latestVersion)
-    const majorMismatch = Boolean(
-      typeof spec.supportedMajorVersion === 'number' &&
-      latestParsed &&
-      latestParsed.major !== spec.supportedMajorVersion
+    const compatible = latestParsed?.major === spec.supportedMajorVersion
+    const compatibilityReason = compatible ? null : 'major_version_mismatch'
+    if (status.installed && status.sha256 === sha256) {
+      currentVersion = latestVersion
+    }
+    const updateAvailable = compatible && (
+      !status.installed || !parseSemver(currentVersion) || compareSemver(latestVersion, currentVersion) > 0
     )
-    const compatible = !majorMismatch
-    const compatibilityReason = majorMismatch ? 'major_version_mismatch' : null
-
-    const updateAvailable = !isInstalled
-      ? true
-      : compareSemver(latestVersion, currentVersion) > 0
 
     return {
       ok: true,
@@ -1124,7 +1194,7 @@ export function createGithubModelManager(spec, {
     const now = Date.now()
     const nowIso = new Date(now).toISOString()
 
-    const cached = await readUpdateCache()
+    const cached = await withModelDirectory(getUserModelDir(), readUpdateCache)
     if (
       !force &&
       cached?.release &&
@@ -1133,8 +1203,7 @@ export function createGithubModelManager(spec, {
     ) {
       return await buildUpdateResultFromRelease(
         cached.release,
-        currentVersion,
-        status.installed,
+        status,
         typeof cached.checkedAt === 'string' ? cached.checkedAt : nowIso,
         true,
         typeof cached.sha256 === 'string' ? cached.sha256 : null
@@ -1163,8 +1232,7 @@ export function createGithubModelManager(spec, {
       if (response.status === 304 && cached?.release) {
         const refreshedResult = await buildUpdateResultFromRelease(
           cached.release,
-          currentVersion,
-          status.installed,
+          status,
           nowIso,
           true,
           typeof cached.sha256 === 'string' ? cached.sha256 : null
@@ -1201,8 +1269,7 @@ export function createGithubModelManager(spec, {
       const release = JSON.parse(response.body.toString('utf8'))
       const result = await buildUpdateResultFromRelease(
         release,
-        currentVersion,
-        status.installed,
+        status,
         nowIso,
         false
       )
@@ -1254,10 +1321,10 @@ export function createGithubModelManager(spec, {
 
   /**
    * Streams an HTTP(S) download via Electron's `net.request` (honoring proxy, following validated HTTPS redirects)
-   * into `partPath` while computing its SHA-256 digest.
+   * into `partPath`. The caller verifies the exact bytes passed to the ZIP parser.
    * @param {URL} initialUrl
    * @param {string} partPath
-   * @returns {Promise<{ sha256: string, receivedBytes: number, totalBytes: number }>}
+   * @returns {Promise<{ receivedBytes: number, totalBytes: number }>}
    */
   function streamDownloadToPartFile(initialUrl, partPath) {
     /**
@@ -1350,8 +1417,7 @@ export function createGithubModelManager(spec, {
           return
         }
 
-        const hash = crypto.createHash('sha256')
-        writeStream = createWriteStream(partPath)
+        writeStream = createWriteStream(partPath, { flags: 'wx' })
 
         writeStream.on('error', (err) => {
           fail(err)
@@ -1377,7 +1443,6 @@ export function createGithubModelManager(spec, {
             return
           }
 
-          hash.update(buf)
           writeStream.write(buf)
 
           const now = Date.now()
@@ -1404,7 +1469,6 @@ export function createGithubModelManager(spec, {
             if (settled) { return }
             settled = true
             resolve({
-              sha256: hash.digest('hex'),
               receivedBytes,
               totalBytes: totalBytes || receivedBytes,
             })
@@ -1451,97 +1515,49 @@ export function createGithubModelManager(spec, {
    * @returns {Promise<{ ok: boolean, status?: ModelStatus, error?: string }>}
    */
   async function download(options = {}) {
-    if (isDownloading) {
-      return { ok: false, error: 'Model download already in progress' }
-    }
-
-    const customUrlRaw = typeof options?.url === 'string' ? options.url.trim() : ''
-    const explicitSha256 = typeof options?.sha256 === 'string' && SHA256_HEX_RE.test(options.sha256.trim())
-      ? options.sha256.trim().toLowerCase()
-      : null
-    const explicitVersion = typeof options?.version === 'string' && options.version.trim().length > 0
-      ? options.version.trim()
-      : null
-
-    let targetUrl = null
-    let expectedSha256 = null
-    let resolvedVersion = explicitVersion || spec.fallbackVersion
-    let sourceTag = 'github-release'
-    let assetName = typeof options?.assetName === 'string' ? options.assetName.trim() : null
-
-    if (customUrlRaw.length > 0) {
-      targetUrl = parseAllowedModelDownloadUrl(customUrlRaw)
-      if (targetUrl === null) {
-        return { ok: false, error: 'Invalid model download URL (must use https:// or http://localhost)' }
-      }
-
-      const isOfficialFallback = targetUrl.href === spec.fallbackUrl
-      const isOfficialGitHubRelease = targetUrl.href.startsWith(officialReleasePrefix)
-
-      if (isOfficialFallback) {
-        expectedSha256 = explicitSha256 || spec.fallbackSha256
-      } else if (isOfficialGitHubRelease) {
-        if (!explicitSha256) {
-          return {
-            ok: false,
-            error: 'Official GitHub release download requires a verified SHA-256 digest',
-          }
-        }
-        expectedSha256 = explicitSha256
-      } else {
-        // User-supplied custom mirror URL: verify if caller supplied sha256, otherwise allow mirror without hash
-        sourceTag = 'custom-mirror'
-        expectedSha256 = explicitSha256
-      }
-    } else {
-      // Automatic official download: prefer latest verified compatible GitHub release, fall back to pinned release
-      const updateInfo = await checkForUpdate({ force: false })
-      if (updateInfo.ok && updateInfo.compatible && updateInfo.downloadUrl && updateInfo.sha256) {
-        targetUrl = parseAllowedModelDownloadUrl(updateInfo.downloadUrl)
-        expectedSha256 = updateInfo.sha256
-        resolvedVersion = updateInfo.latestVersion || spec.fallbackVersion
-        assetName = updateInfo.assetName || assetName
-      }
-
-      if (targetUrl === null) {
-        targetUrl = URL.parse(spec.fallbackUrl)
-        expectedSha256 = spec.fallbackSha256
-        resolvedVersion = spec.fallbackVersion
-      }
-    }
-
-    if (targetUrl === null) {
-      return { ok: false, error: 'No valid model download URL available' }
-    }
-
+    const customUrl = typeof options?.url === 'string' ? options.url.trim() : ''
+    const suppliedDigest = typeof options?.sha256 === 'string' ? options.sha256.trim().toLowerCase() : null
     const modelDir = getUserModelDir()
-    const partPath = path.join(modelDir, `.download-${Date.now()}.zip.part`)
-
+    const partPath = `${modelDir}.${crypto.randomUUID()}.zip.part`
     isDownloading = true
     let lastReceivedBytes = 0
     let lastTotalBytes = 0
 
     try {
-      await asyncFs.mkdir(modelDir, { recursive: true })
-
-      const { sha256, receivedBytes, totalBytes } = await streamDownloadToPartFile(targetUrl, partPath)
+      // Only the built-in pin or metadata obtained by this process from the
+      // official release feed can authorize downloaded JS, WASM and weights.
+      let release = customUrl ? null : await checkForUpdate()
+      const useLatest = release?.ok && release.compatible
+      const targetUrl = parseAllowedModelDownloadUrl(customUrl || (useLatest ? release.downloadUrl : spec.fallbackUrl))
+      if (!targetUrl) {
+        throw new Error('Invalid model download URL (must use https:// or http://localhost)')
+      }
+      await asyncFs.mkdir(path.dirname(modelDir), { recursive: true })
+      const { receivedBytes, totalBytes } = await streamDownloadToPartFile(targetUrl, partPath)
       lastReceivedBytes = receivedBytes
       lastTotalBytes = totalBytes
+      emitProgress({
+        phase: 'verifying',
+        receivedBytes,
+        totalBytes,
+        percent: 100,
+        message: 'Verifying SHA-256 checksum...',
+      })
 
-      if (expectedSha256 !== null) {
-        emitProgress({
-          phase: 'verifying',
-          receivedBytes,
-          totalBytes,
-          percent: 100,
-          message: 'Verifying SHA-256 checksum...',
-        })
-
-        if (sha256 !== expectedSha256) {
-          throw new Error(`SHA-256 checksum mismatch (expected ${expectedSha256.slice(0, 12)}..., got ${sha256.slice(0, 12)}...)`)
-        }
+      const zipBuf = await asyncFs.readFile(partPath)
+      const sha256 = crypto.createHash('sha256').update(zipBuf).digest('hex')
+      const pinned = targetUrl.href === spec.fallbackUrl || (customUrl && sha256 === spec.fallbackSha256)
+      if (!pinned && !release) {
+        release = await checkForUpdate()
       }
-
+      const expected = pinned ? spec.fallbackSha256 : (release?.ok && release.compatible ? release.sha256 : null)
+      if (!expected || sha256 !== expected || (suppliedDigest !== null && suppliedDigest !== expected)) {
+        throw new Error('SHA-256 mismatch or missing trusted digest for this model release')
+      }
+      const resolvedVersion = pinned ? spec.fallbackVersion : release.latestVersion
+      const sourceTag = targetUrl.href === spec.fallbackUrl || targetUrl.href === release?.downloadUrl
+        ? 'github-release'
+        : 'custom-mirror'
       emitProgress({
         phase: 'extracting',
         receivedBytes,
@@ -1550,7 +1566,6 @@ export function createGithubModelManager(spec, {
         message: `Extracting ${spec.displayName} files...`,
       })
 
-      const zipBuf = await asyncFs.readFile(partPath)
       const extractedFiles = extractFilesFromZipBuffer(zipBuf, {
         requiredFiles: spec.requiredFiles,
         maxFileBytes,
@@ -1563,9 +1578,10 @@ export function createGithubModelManager(spec, {
         version: resolvedVersion,
         installedAt: new Date().toISOString(),
         source: sourceTag,
-        sourceUrl: targetUrl.href,
+        sourceUrl: sourceTag === 'custom-mirror' ? null : targetUrl.href,
+        verification: pinned ? 'pinned-sha256' : 'github-release-sha256',
         repo: spec.repo,
-        assetName: assetName || path.basename(targetUrl.pathname),
+        assetName: pinned ? path.basename(spec.fallbackUrl) : release.assetName,
         sha256,
         license: spec.license,
         files: buildFileMetadata(extractedFiles),
@@ -1665,10 +1681,6 @@ export function createGithubModelManager(spec, {
    * @returns {Promise<{ ok: boolean, canceled?: boolean, status?: ModelStatus, error?: string }>}
    */
   async function importLocal(parentWindow = null, options = {}) {
-    if (isDownloading) {
-      return { ok: false, error: 'Cannot import while a download is in progress' }
-    }
-
     const mode = options?.mode === 'folder' || options?.mode === 'zip' ? options.mode : 'auto'
 
     /** @type {import('electron').OpenDialogOptions} */
@@ -1771,9 +1783,13 @@ export function createGithubModelManager(spec, {
       const combinedDigest = combinedHash.digest('hex')
 
       const versionMatch = path.basename(firstPath).match(/v?(\d+\.\d+\.\d+)/i)
-      const inferredVersion = versionMatch
-        ? `v${versionMatch[1]}`
-        : `local-${combinedDigest.slice(0, 8)}`
+      const cached = archiveSha256 ? await withModelDirectory(getUserModelDir(), readUpdateCache) : null
+      let inferredVersion = versionMatch ? `v${versionMatch[1]}` : `local-${combinedDigest.slice(0, 8)}`
+      if (archiveSha256 === spec.fallbackSha256) {
+        inferredVersion = spec.fallbackVersion
+      } else if (archiveSha256 && archiveSha256 === cached?.sha256 && parseSemver(cached.release?.tag_name)) {
+        inferredVersion = cached.release.tag_name
+      }
 
       const meta = {
         schemaVersion: 1,
@@ -1824,12 +1840,12 @@ export function createGithubModelManager(spec, {
    * @returns {Promise<{ ok: boolean, status?: ModelStatus, error?: string }>}
    */
   async function deleteModel() {
-    if (isDownloading) {
-      return { ok: false, error: 'Cannot delete models while a download is in progress' }
-    }
-
     try {
-      await asyncFs.rm(getUserModelDir(), { recursive: true, force: true })
+      const modelDir = getUserModelDir()
+      await withModelDirectory(modelDir, async (backupDir) => {
+        await asyncFs.rm(backupDir, { recursive: true, force: true })
+        await asyncFs.rm(modelDir, { recursive: true, force: true })
+      })
       const status = await getStatus()
       return { ok: true, status }
     } catch (err) {
@@ -1849,54 +1865,36 @@ export function createGithubModelManager(spec, {
       return null
     }
 
-    const safeName = /** @type {string} */ (filename)
-    const active = await resolveActiveInstallation()
-
-    const candidateDirs = []
-    if (active.installed) {
-      candidateDirs.push(active.dir)
-    }
-
-    const userDir = getUserModelDir()
-    if (!candidateDirs.includes(userDir)) {
-      candidateDirs.push(userDir)
-    }
-
-    const bundledDir = resolveBundledDir()
-    if (bundledDir && !candidateDirs.includes(bundledDir)) {
-      candidateDirs.push(bundledDir)
-    }
-
-    for (const dir of candidateDirs) {
-      const filePath = path.join(dir, safeName)
+    return await withModelDirectory(getUserModelDir(), async () => {
+      const active = await resolveActiveInstallation()
+      if (!active.installed) { return null }
       try {
-        const stat = await asyncFs.stat(filePath)
-        if (!stat.isFile() || stat.size === 0 || stat.size > maxFileBytes) {
-          continue
+        const buf = await asyncFs.readFile(path.join(active.dir, filename))
+        const expected = active.check.meta?.files?.[filename]?.sha256
+        if (expected && crypto.createHash('sha256').update(buf).digest('hex') !== expected) {
+          return null
         }
-        const buf = await asyncFs.readFile(filePath)
-        const bytes = new Uint8Array(buf.byteLength)
-        bytes.set(buf)
-        return bytes
+        return new Uint8Array(buf)
       } catch {
-        // Try next candidate directory
+        return null
       }
-    }
-
-    return null
+    })
   }
 
+  const downloadModels = exclusive(download)
+  const importModels = exclusive(importLocal)
+  const deleteModels = exclusive(deleteModel)
   return {
     spec,
     isAllowedFilename,
     getStatus,
     checkForUpdate,
-    download,
-    downloadModels: download,
-    importLocal,
-    importModels: importLocal,
-    deleteModel,
-    deleteModels: deleteModel,
+    download: downloadModels,
+    downloadModels,
+    importLocal: importModels,
+    importModels,
+    deleteModel: deleteModels,
+    deleteModels,
     readFile,
   }
 }

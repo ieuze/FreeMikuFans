@@ -131,23 +131,20 @@ export function createCdnAcceleratorSession(options = {}) {
   const nowFn = typeof options.now === 'function' ? options.now : () => Date.now()
   const onUpdate = typeof options.onUpdate === 'function' ? options.onUpdate : null
 
-  /** @type {Map<string, { key: string, isAudio: boolean, urls: Record<string, string>, issued: string[] }>} */
-  const reps = new Map()
-  /** @type {string | null} */
-  let primaryVideoKey = null
+  // Manual and throughput probes follow the most recently requested video track.
+  // Stalled requests carry their own signed URL list, including concurrent audio.
+  let activeRep = null
 
   /** @type {string | null} */
   let activeHost = null
   /** @type {string | null} */
   let switchedHost = null
-  /** @type {string | null} */
-  let detourHost = null
   /** @type {'hit' | 'miss' | null} */
   let cacheStatus = null
 
   /** @type {Map<string, ReturnType<typeof createEstimator>>} */
   const estimators = new Map()
-  /** @type {Map<string, { uri: string, host: string, key: string | null, startedAt: number, firstByteAt: number | null, loaded: number, total: number, samples: Array<[number, number]>, rateBps: number, cache: 'hit' | 'miss' | null }>} */
+  // A single URI can have multiple prefetched ranges in flight at once.
   const inflightMap = new Map()
   /** @type {Map<string, number[]>} */
   const errorTimestamps = new Map()
@@ -240,36 +237,15 @@ export function createCdnAcceleratorSession(options = {}) {
     return out
   }
 
-  function getActiveRep() {
-    if (primaryVideoKey && reps.has(primaryVideoKey)) {
-      return reps.get(primaryVideoKey)
-    }
-    for (const rep of reps.values()) {
-      if (!rep.isAudio) { return rep }
-    }
-    return reps.values().next().value || null
-  }
-
-  function registerIssuedUris(uris) {
+  function representationFor(uris, key = null) {
     if (!Array.isArray(uris) || uris.length === 0) { return null }
-    let key = null
-    for (const u of uris) {
-      key = fileKey(u)
-      if (key) { break }
-    }
+    key ??= uris.map(fileKey).find(Boolean)
     if (!key) { return null }
 
     const repId = repIdOf(key)
     const isAudio = Boolean(repId && AUDIO_ID_RE.test(repId))
 
-    let rep = reps.get(key)
-    if (!rep) {
-      rep = { key, isAudio, urls: {}, issued: [] }
-      reps.set(key, rep)
-    }
-    if (!isAudio && !primaryVideoKey) {
-      primaryVideoKey = key
-    }
+    const rep = { key, isAudio, urls: {}, issued: [] }
 
     for (const raw of uris) {
       if (typeof raw !== 'string' || !raw) { continue }
@@ -331,7 +307,7 @@ export function createCdnAcceleratorSession(options = {}) {
   /**
    * Prepare Shaka request URIs on `requestFilter`.
    * - **NEVER** reorders when `attempt > 0` so Shaka's retry loop iterates backups cleanly!
-   * - On `attempt === 0`, prepends fixed/detour/switched URL ahead of `rankBiliCdnUrls(uris)`.
+   * - On `attempt === 0`, prepends fixed/switched URL ahead of `rankBiliCdnUrls(uris)`.
    * - Leaves live `/live-bvc/` URLs untouched.
    *
    * @param {string[]} uris
@@ -356,7 +332,10 @@ export function createCdnAcceleratorSession(options = {}) {
       return uris
     }
 
-    const rep = registerIssuedUris(uris)
+    const rep = representationFor(uris)
+    if (rep && (!rep.isAudio || !activeRep || activeRep.isAudio)) {
+      activeRep = rep
+    }
     const ranked = rankBiliCdnUrls(uris)
     if (ranked.length === 0) {
       return uris
@@ -421,17 +400,7 @@ export function createCdnAcceleratorSession(options = {}) {
       return baseList
     }
 
-    // Auto mode: one-shot stuck-fragment detour > switched activeHost > start-native
-    if (detourHost && !isHostInRangeBugCooldown(detourHost, now)) {
-      const detourUrl = buildUrlForHostFromUris(baseList, detourHost, rep)
-      detourHost = null
-      if (detourUrl) {
-        return prependUnique(detourUrl, baseList)
-      }
-    } else {
-      detourHost = null
-    }
-
+    // One-shot detours are applied to the stalled request only.
     if (switchedHost && !isHostInRangeBugCooldown(switchedHost, now)) {
       const switchedUrl = buildUrlForHostFromUris(baseList, switchedHost, rep)
       if (switchedUrl) {
@@ -444,7 +413,7 @@ export function createCdnAcceleratorSession(options = {}) {
 
     // Start-native: keep Bilibili's best clean issued host at index 0
     const firstHost = hostOf(baseList[0]).split(':')[0] || null
-    if (!activeHost && firstHost) {
+    if (firstHost && (!activeHost || !rep?.isAudio)) {
       activeHost = firstHost
     }
     return baseList
@@ -458,17 +427,18 @@ export function createCdnAcceleratorSession(options = {}) {
     return latestTransferBps
   }
 
-  async function launchEvidenceRace(verdictInput, { stuckReq = null, onStuckWinner = null } = {}) {
+  async function launchEvidenceRace(verdictInput) {
     if (destroyed || racing || !config.enabled || config.mode !== 'auto') { return }
     if (isDocumentHidden()) { return }
 
     const now = nowFn()
     if (switches.length >= MAX_SWITCHES || now < cooldownUntil) { return }
 
-    const rep = getActiveRep()
+    const stuckReq = verdictInput.req
+    const rep = stuckReq ? representationFor(stuckReq.uris, stuckReq.key) : activeRep
     if (!rep) { return }
 
-    const current = activeHost || rep.issued[0] || null
+    const current = stuckReq?.host || activeHost || rep.issued[0] || null
     const catalog = getCdnCatalog()
     const candidates = candidatesFor(rep, catalog.candidatePool)
     const tzKey = getTimezoneKey()
@@ -504,7 +474,8 @@ export function createCdnAcceleratorSession(options = {}) {
         signal: raceAbortController.signal,
       })
 
-      if (destroyed) { return }
+      if (destroyed || !config.enabled || config.mode !== 'auto') { return }
+      if (stuckReq && inflightMap.get(stuckReq.id) !== stuckReq) { return }
 
       const finishNow = nowFn()
       lastProbeResults = results
@@ -560,32 +531,23 @@ export function createCdnAcceleratorSession(options = {}) {
         })
         lastNoSwitchCooldownMs = 0
         cooldownUntil = finishNow + nextCooldown('switch', switches.length, 0)
-
-        if (onStuckWinner) {
-          const winnerUrl = urlFor(rep, decision.switchTo)
-          if (winnerUrl) {
-            onStuckWinner({ winnerUrl, winnerHost: decision.switchTo, isVideoSwitch: true })
-          }
-        }
-      } else if (decision.retryOn) {
-        detourHost = decision.retryOn
-        lastNoSwitchCooldownMs = nextCooldown('no-switch', switches.length, lastNoSwitchCooldownMs)
-        cooldownUntil = finishNow + lastNoSwitchCooldownMs
-
-        if (onStuckWinner) {
-          const winnerUrl = urlFor(rep, decision.retryOn)
-          if (winnerUrl) {
-            onStuckWinner({ winnerUrl, winnerHost: decision.retryOn, isVideoSwitch: false })
-          }
-        }
       } else {
-        for (const r of results) {
-          if (r.host) {
-            lostRaceAt[r.host] = finishNow
+        if (!decision.retryOn) {
+          for (const r of results) {
+            if (r.host) {
+              lostRaceAt[r.host] = finishNow
+            }
           }
         }
         lastNoSwitchCooldownMs = nextCooldown('no-switch', switches.length, lastNoSwitchCooldownMs)
         cooldownUntil = finishNow + lastNoSwitchCooldownMs
+      }
+      const winnerHost = decision.switchTo || decision.retryOn
+      if (winnerHost && stuckReq?.onStuckWinner) {
+        const winnerUrl = urlFor(rep, winnerHost)
+        if (winnerUrl && fileKey(winnerUrl) === stuckReq.key) {
+          stuckReq.onStuckWinner({ winnerUrl, winnerHost, isVideoSwitch: Boolean(decision.switchTo) })
+        }
       }
     } finally {
       racing = false
@@ -594,7 +556,7 @@ export function createCdnAcceleratorSession(options = {}) {
     }
   }
 
-  function maybeEvaluateAndRace(now, { stuckReq = null, onStuckWinner = null } = {}) {
+  function maybeEvaluateAndRace(now) {
     if (destroyed || racing || !config.enabled || config.mode !== 'auto') { return }
     if (isDocumentHidden()) { return }
     if (switches.length >= MAX_SWITCHES || now < cooldownUntil) { return }
@@ -617,10 +579,7 @@ export function createCdnAcceleratorSession(options = {}) {
     })
 
     if (trigger) {
-      launchEvidenceRace(trigger, {
-        stuckReq: trigger.req || stuckReq,
-        onStuckWinner,
-      })
+      launchEvidenceRace(trigger)
     }
   }
 
@@ -628,8 +587,9 @@ export function createCdnAcceleratorSession(options = {}) {
    * Notify session when HTTP response headers arrive for a segment request.
    * @param {string} uri
    * @param {Headers | Record<string, string> | Array<{ name: string, value: string }> | null | undefined} headers
+   * @param {object|string} [id]
    */
-  function onHeaders(uri, headers) {
+  function onHeaders(uri, headers, id = uri) {
     if (!isHttpUri(uri)) { return }
     const now = nowFn()
     const host = hostOf(uri).split(':')[0]
@@ -637,12 +597,13 @@ export function createCdnAcceleratorSession(options = {}) {
     if (verdict) {
       cacheStatus = verdict
     }
-    const existing = inflightMap.get(uri)
+    const existing = inflightMap.get(id)
     if (existing) {
       if (!existing.firstByteAt) { existing.firstByteAt = now }
       if (verdict) { existing.cache = verdict }
     } else if (host) {
-      inflightMap.set(uri, {
+      inflightMap.set(id, {
+        id,
         uri,
         host,
         key: fileKey(uri),
@@ -667,7 +628,7 @@ export function createCdnAcceleratorSession(options = {}) {
    * @param {number} totalBytes
    * @param {number} elapsedMs
    * @param {Headers | Record<string, string> | null} [headers]
-   * @param {{ onStuckWinner?: (info: { winnerUrl: string, winnerHost: string, isVideoSwitch: boolean }) => void }} [meta]
+   * @param {{ id?: object, uris?: string[], onStuckWinner?: (info: { winnerUrl: string, winnerHost: string, isVideoSwitch: boolean }) => void }} [meta]
    */
   function onProgress(uri, bytesLoaded, totalBytes, elapsedMs, headers = null, meta = {}) {
     if (!isHttpUri(uri)) { return }
@@ -684,10 +645,12 @@ export function createCdnAcceleratorSession(options = {}) {
       cacheStatus = verdict
     }
 
-    let req = inflightMap.get(uri)
+    const id = meta.id ?? uri
+    let req = inflightMap.get(id)
     if (!req) {
       const startedAt = now - Math.max(0, Number(elapsedMs) || 0)
       req = {
+        id,
         uri,
         host,
         key: fileKey(uri),
@@ -699,7 +662,7 @@ export function createCdnAcceleratorSession(options = {}) {
         rateBps: 0,
         cache: verdict,
       }
-      inflightMap.set(uri, req)
+      inflightMap.set(id, req)
     } else {
       if (bytesLoaded > 0 && !req.firstByteAt) {
         req.firstByteAt = now
@@ -713,13 +676,15 @@ export function createCdnAcceleratorSession(options = {}) {
       }
     }
 
+    req.uris = meta.uris || [uri]
+    req.onStuckWinner = meta.onStuckWinner
     req.samples.push([now, req.loaded])
     if (req.samples.length > MAX_PROGRESS_SAMPLES) {
       req.samples.shift()
     }
     req.rateBps = recentRate(req.samples, now, 2000)
 
-    maybeEvaluateAndRace(now, { stuckReq: req, onStuckWinner: meta?.onStuckWinner })
+    maybeEvaluateAndRace(now)
   }
 
   /**
@@ -742,7 +707,7 @@ export function createCdnAcceleratorSession(options = {}) {
       cacheStatus = verdict
     }
 
-    if (!activeHost) {
+    if (!activeHost || !AUDIO_ID_RE.test(repIdOf(fileKey(uri)))) {
       activeHost = host
     }
 
@@ -815,6 +780,9 @@ export function createCdnAcceleratorSession(options = {}) {
     pruneAndCountErrors(host, now)
 
     maybeEvaluateAndRace(now)
+    if (switchedHost === host) {
+      switchedHost = null
+    }
     emitUpdate()
   }
 
@@ -832,7 +800,7 @@ export function createCdnAcceleratorSession(options = {}) {
     if (destroyed) {
       return { ok: false, reason: 'destroyed', results: [], fastestHost: null, switchedTo: null }
     }
-    const rep = getActiveRep()
+    const rep = activeRep
     if (!rep) {
       return { ok: false, reason: 'no-active-stream', results: [], fastestHost: null, switchedTo: null }
     }
@@ -926,14 +894,12 @@ export function createCdnAcceleratorSession(options = {}) {
 
     if (!config.enabled || config.mode === 'off') {
       switchedHost = null
-      detourHost = null
     } else if (config.mode === 'fixed') {
       const pinned = config.customHost || config.fixedHost
       if (pinned) {
         activeHost = pinned
       }
       switchedHost = null
-      detourHost = null
     }
     emitUpdate()
   }
@@ -943,7 +909,7 @@ export function createCdnAcceleratorSession(options = {}) {
    */
   function getSnapshot() {
     const now = nowFn()
-    const rep = getActiveRep()
+    const rep = activeRep
     const catalog = getCdnCatalog()
     const currentBps = getCurrentBps()
     const requiredBps = Number(getRequiredBps()) || 0
@@ -991,7 +957,7 @@ export function createCdnAcceleratorSession(options = {}) {
       raceAbortController = null
     }
     inflightMap.clear()
-    reps.clear()
+    activeRep = null
     estimators.clear()
     errorTimestamps.clear()
   }
@@ -1000,6 +966,7 @@ export function createCdnAcceleratorSession(options = {}) {
     updateConfig,
     prepareRequestUris,
     onHeaders,
+    endRequest: id => inflightMap.delete(id),
     onProgress,
     onComplete,
     onFailure,

@@ -6,6 +6,8 @@
  * so future `upstream/development` merges stay clean and conflict-free.
  */
 
+import { syncCdnCatalog } from '../cdnAccelerator/catalog.js'
+
 export const extensionSettingsState = {
   // CDN Accelerator (realzza/bilibili-accelerator v0.5.1+) — 8 keys
   cdnAccelEnabled: true,
@@ -38,7 +40,16 @@ export const extensionSettingsState = {
   framegenModelMirrorUrl: '',
 }
 
-export const extensionSettingsSideEffects = {}
+export const extensionSettingsSideEffects = {
+  async cdnAccelAutoSyncCatalog(_, enabled) {
+    if (!process.env.IS_ELECTRON || enabled !== true) { return }
+    try {
+      await syncCdnCatalog()
+    } catch (err) {
+      console.warn('CDN catalog auto-sync failed:', err)
+    }
+  }
+}
 
 /** @type {string[]} */
 export const extensionNonTransferableSettings = []

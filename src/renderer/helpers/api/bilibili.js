@@ -3109,6 +3109,17 @@ export async function getBilibiliSeriesPlaylist(mid, seriesId, page = 1) {
 
 const COMMENT_GOODS_URL_RE = /mall\.bilibili\.com|taobao\.com|tmall\.com|jd\.com|pinduoduo\.com|b23\.tv\/mall/i
 
+// Only run commercial-language rules on comments that actually include a link.
+// Ordinary blue search terms and plain discussion of a product must stay visible.
+export function getCommentLinkText(content) {
+  const text = content?.message || ''
+  const links = Object.values(content?.jump_url || {})
+  const hasLink = links.length
+    ? links.some(entry => entry && !entry.extra?.is_word_search && (entry.pc_url || entry.url || entry.app_url_schema))
+    : /https?:\/\//i.test(text)
+  return hasLink ? text.slice(0, 4096) : ''
+}
+
 /**
  * Detect whether a Bilibili comment contains a commercial goods link in `content.jump_url`.
  * Explicitly returns `false` for regular blue search-word links (`extra.is_word_search === true`).
@@ -3165,6 +3176,7 @@ function normalizeBilibiliComment(r, { isPinned = false, upperMid = null, fallba
     authorThumb: avatar,
     text,
     hasGoodsLink: detectCommentGoodsLink(r),
+    linkText: getCommentLinkText(r.content),
     pictures: (Array.isArray(r.content?.pictures) ? r.content.pictures : []).map(p => ({
       src: fixUrl(p.img_src),
       width: Number(p.img_width) || 0,

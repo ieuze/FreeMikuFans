@@ -1,5 +1,6 @@
 import { DBHistoryHandlers } from '../../../datastores/handlers/index'
 import { fixUrl } from '../../helpers/api/bilibili'
+import { clearSponsorSkipperCache } from '../../helpers/sponsorskippernet/index.js'
 
 function normalizeHistoryRecordThumbnails(record) {
   if (!record || !Array.isArray(record.videoThumbnails)) {
@@ -74,6 +75,7 @@ const actions = {
       sortedRecords.sort((a, b) => b.timeWatched - a.timeWatched)
 
       await DBHistoryHandlers.overwrite(sortedRecords)
+      await clearSponsorSkipperCache()
 
       commit('setHistoryCacheSorted', sortedRecords)
       commit('setHistoryCacheById', Object.fromEntries(historyItems))
@@ -85,6 +87,7 @@ const actions = {
   async removeFromHistory({ commit }, videoId) {
     try {
       await DBHistoryHandlers.delete(videoId)
+      await clearSponsorSkipperCache(videoId)
       commit('removeFromHistoryCacheById', videoId)
     } catch (errMessage) {
       console.error(errMessage)
@@ -94,6 +97,7 @@ const actions = {
   async removeAllHistory({ commit }) {
     try {
       await DBHistoryHandlers.deleteAll()
+      await clearSponsorSkipperCache()
       commit('setHistoryCacheSorted', [])
       commit('setHistoryCacheById', {})
     } catch (errMessage) {

@@ -76,6 +76,7 @@ import { openExternalLink, openInternalPath, showToast } from './helpers/utils'
 import { translateWindowTitle } from './helpers/strings'
 import { loadLocale } from './i18n/index'
 import { prewarmBilibiliSession, setUserSessdata } from './helpers/api/bilibili'
+import { ensureBsbMirrors, ensureBsbSponsorRules } from './helpers/sponsorblock.js'
 
 const APP_NAME = 'FreeMikuFans'
 
@@ -110,6 +111,14 @@ const showProgressBar = computed(() => store.getters.getShowProgressBar)
 const landingPage = computed(() => '/' + store.getters.getLandingPage)
 
 const dataReady = ref(false)
+
+watch(() => dataReady.value && store.getters.getUseSponsorBlock, (enabled) => {
+  if (enabled) { ensureBsbMirrors().catch(console.warn) }
+})
+
+watch(() => dataReady.value && store.getters.getUseSponsorBlock && store.getters.getHideCommentGoodsLinks, (enabled) => {
+  if (enabled) { ensureBsbSponsorRules().catch(console.warn) }
+})
 
 onMounted(async () => {
   await store.dispatch('grabUserSettings')

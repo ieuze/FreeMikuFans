@@ -237,7 +237,10 @@ async function fetchLatestCommitAndRelease(entry) {
     }
   }
 
-  if (!githubRateLimited && (entry.trackingMode === 'both' || entry.trackingMode === 'release')) {
+  const needsRelease = entry.trackingMode === 'both' || entry.trackingMode === 'release'
+  if (needsRelease && githubRateLimited) {
+    error ??= 'Cannot check release while GitHub is rate limited'
+  } else if (needsRelease) {
     const relRes = await fetchJson(
       `https://api.github.com/repos/${entry.repo}/releases/latest`,
       headers
@@ -246,6 +249,8 @@ async function fetchLatestCommitAndRelease(entry) {
       latestTag = relRes.data.tag_name
       latestReleaseUrl = relRes.data.html_url || null
       latestReleaseData = relRes.data
+    } else {
+      error ??= `Release metadata unavailable (${relRes.error || `HTTP ${relRes.status}`})`
     }
   }
 
@@ -287,13 +292,7 @@ async function probeTargetOta(entry, latestReleaseData) {
   }
 
   if (ota.releasesLatestUrl && ota.assetPattern) {
-    let release = latestReleaseData
-    if (!release && !githubRateLimited) {
-      const res = await fetchJson(ota.releasesLatestUrl, getGitHubHeaders())
-      if (res.ok) {
-        release = res.data
-      }
-    }
+    const release = latestReleaseData
     if (!release) {
       return { ok: false, summary: 'Release metadata unavailable' }
     }
@@ -370,13 +369,15 @@ async function checkTarget(entry, { isBase, diff, probeOta }) {
   let coreChangedFiles = []
   const nonCoreChangedFiles = []
   let conflictSummary = null
+  let comparisonError = diff && commitChanged ? 'Cannot compare upstream commits' : null
 
   if (commitChanged && !githubRateLimited && !remote.usedGitFallback) {
     const compareRes = await fetchJson(
       `https://api.github.com/repos/${entry.repo}/compare/${pinnedCommit}...${remote.latestCommit}`,
       getGitHubHeaders()
     )
-    if (compareRes.ok && compareRes.data) {
+    if (compareRes.ok && Array.isArray(compareRes.data?.files)) {
+      comparisonError = null
       aheadBy = compareRes.data.ahead_by || 0
       const files = Array.isArray(compareRes.data.files) ? compareRes.data.files : []
 
@@ -424,9 +425,7 @@ async function checkTarget(entry, { isBase, diff, probeOta }) {
 
   let status = 'up-to-date'
   let hasActionableUpdate = false
-  if (remote.error) {
-    status = 'error'
-  } else if (tagChanged) {
+  if (tagChanged) {
     status = 'new-release'
     hasActionableUpdate = true
   } else if (commitChanged) {
@@ -439,6 +438,10 @@ async function checkTarget(entry, { isBase, diff, probeOta }) {
   }
 
   const otaProbe = probeOta ? await probeTargetOta(entry, remote.latestReleaseData) : null
+  const error = remote.error || comparisonError || (otaProbe?.ok === false ? otaProbe.summary : null)
+  if (error) {
+    status = 'error'
+  }
 
   return {
     id: entry.id,
@@ -464,7 +467,7 @@ async function checkTarget(entry, { isBase, diff, probeOta }) {
     conflictSummary,
     commits,
     otaProbe,
-    error: remote.error,
+    error,
   }
 }
 
@@ -551,6 +554,7 @@ async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (options.help) {
     console.log('Usage: node _scripts/check-upstream.mjs [--diff] [--probe-ota] [--only <id,...>] [--json] [--strict]')
+    console.log('Strict exit codes: 0 current, 1 incomplete check, 2 actionable updates')
     return
   }
 
@@ -599,8 +603,8 @@ async function main() {
     printTable(report, options.diff)
   }
 
-  if (options.strict && actionableCount > 0) {
-    process.exitCode = 2
+  if (options.strict) {
+    process.exitCode = errorCount > 0 ? 1 : actionableCount > 0 ? 2 : 0
   }
 }
 

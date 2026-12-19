@@ -327,12 +327,19 @@
                 @click="handleCheckSsnUpdate"
               />
               <FtButton
-                :label="t('Settings.SponsorBlock Settings.SponsorSkipperNet.Import Local Zip')"
+                :label="t('Settings.Model Manager.Import Files')"
+                text-color="var(--primary-text-color)"
+                background-color="var(--secondary-card-bg-color)"
+                :disabled="isModelBusy"
+                @click="handleImportSsnModel('auto')"
+              />
+              <FtButton
+                :label="t('Settings.Model Manager.Import Folder')"
                 :icon="['fas', 'folder-open']"
                 text-color="var(--primary-text-color)"
                 background-color="var(--secondary-card-bg-color)"
                 :disabled="isModelBusy"
-                @click="handleImportSsnModel"
+                @click="handleImportSsnModel('folder')"
               />
               <FtButton
                 v-if="modelStatus?.installed && modelStatus?.source !== 'bundled'"
@@ -446,7 +453,7 @@ import { checkBilibiliChannelId, findChannelTagInfo } from '../helpers/channels.
 import {
   DEFAULT_BSB_URL,
   getBsbRouterNodesStatus,
-  refreshBsbMirrorNodes
+  ensureBsbMirrors
 } from '../helpers/sponsorblock.js'
 import { parseUploaderIntroRules } from '../helpers/danmakuFlashDrop.js'
 import {
@@ -615,7 +622,7 @@ async function handleRefreshBsbMirrors() {
   if (isRefreshingMirrors.value) { return }
   isRefreshingMirrors.value = true
   try {
-    const result = await refreshBsbMirrorNodes({ force: true })
+    const result = await ensureBsbMirrors(true)
     refreshMirrorNodesStatus()
     if (result?.ok) {
       showToast(t('Settings.SponsorBlock Settings.Mirror Nodes.Refresh Success', {
@@ -692,6 +699,7 @@ async function handleCheckSsnUpdate() {
   }
 
   isCheckingSsnUpdate.value = true
+  ssnUpdateInfo.value = null
   try {
     const result = await window.ftElectron.ssnModelCheckUpdate({ force: true })
     if (!result?.ok) {
@@ -702,7 +710,9 @@ async function handleCheckSsnUpdate() {
     }
 
     ssnUpdateInfo.value = result
-    if (result.updateAvailable && result.compatible !== false) {
+    if (!result.compatible) {
+      showToast(t('Settings.Model Manager.Unsupported Release', { version: result.latestVersion }))
+    } else if (result.updateAvailable) {
       showToast(t('Settings.SponsorBlock Settings.SponsorSkipperNet.Update Available', {
         version: result.latestVersion
       }))
@@ -768,14 +778,15 @@ function handleUpdateSsnModel() {
   })
 }
 
-async function handleImportSsnModel() {
+/** @param {'auto' | 'folder'} mode */
+async function handleImportSsnModel(mode) {
   if (!USING_ELECTRON || typeof window.ftElectron?.ssnModelImport !== 'function' || isModelBusy.value) {
     return
   }
 
   isModelActionPending.value = true
   try {
-    const result = await window.ftElectron.ssnModelImport({ mode: 'auto' })
+    const result = await window.ftElectron.ssnModelImport({ mode })
     if (result?.canceled) { return }
     if (result?.ok) {
       resetSponsorSkipperWorker()
@@ -861,6 +872,12 @@ onBeforeUnmount(() => {
     unsubscribeModelProgress = null
   }
 })
+
+watch(useSponsorBlock, (enabled) => {
+  if (enabled) {
+    ensureBsbMirrors().then(refreshMirrorNodesStatus).catch(console.warn)
+  }
+}, { immediate: true })
 
 watch(useSponsorSkipperNet, (enabled) => {
   if (enabled) {

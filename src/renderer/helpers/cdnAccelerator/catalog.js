@@ -301,6 +301,31 @@ function readStoredCatalog() {
 }
 
 let cachedCatalog = null
+let pendingSync = null
+const CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000
+export const catalogEvents = new EventTarget()
+
+/** Share concurrent startup and manual refreshes without delaying settings load. */
+export async function syncCdnCatalog({ force = false } = {}) {
+  if (pendingSync) { return pendingSync }
+  const catalog = getCdnCatalog()
+  const age = Date.now() - catalog.syncedAt
+  if (!force && catalog.isOverride && catalog.syncedAt && age >= 0 && age < CATALOG_TTL_MS) {
+    return catalog
+  }
+  const previous = cachedCatalog
+  pendingSync = window.ftElectron.cdnAccelSyncCatalog().then(result => {
+    // A user reset while the download was in flight takes precedence.
+    if (previous !== cachedCatalog) { return getCdnCatalog() }
+    const updated = result?.ok && result.catalog && saveCdnCatalogOverride(result)
+    if (!updated) { throw new Error(result?.error || 'Invalid CDN catalog') }
+    catalogEvents.dispatchEvent(new Event('change'))
+    return updated
+  }).finally(() => {
+    pendingSync = null
+  })
+  return pendingSync
+}
 
 /**
  * Return the active CDN catalog (persisted OTA override if valid, otherwise built-in).

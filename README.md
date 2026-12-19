@@ -69,6 +69,13 @@ corepack pnpm run dev
 # 静态检查
 corepack pnpm run eslint-lint
 corepack pnpm run lint-style
+corepack pnpm run lint-json
+corepack pnpm run lint-yml
+corepack pnpm run checkforbadtemplates
+
+# 扩展回归与上游在线检查
+corepack pnpm run test:sprint
+node _scripts/check-upstream.mjs --strict --diff --probe-ota
 
 # 仅打包 Electron 资源到 ./dist/
 corepack pnpm run pack:main
@@ -82,6 +89,19 @@ corepack pnpm run build:arm64    # arm64 (Apple Silicon 等)
 ```
 
 > **提示**：若终端环境未将 `pnpm` 加入 `PATH`，请使用 `corepack pnpm` 运行子命令；若在 Electron 衍生终端内手动启动 `node_modules/electron/dist/electron.exe`，请先清除环境变量 `ELECTRON_RUN_AS_NODE`。
+
+### 扩展验证
+
+`test:sprint` 在 Node.js 24 下运行 Shaka 网络、空降与播放控制、SSN 扫描、模型安装、Framegen 调度和上游检查的回归用例。默认会下载项目锁定的官方 Framegen ZIP。离线时可设置环境变量 `FRAMEGEN_TEST_ZIP` 指向同一版本的本地 ZIP。两种方式均先核对 SHA-256。视频、网络故障、GPU 和媒体时钟使用测试数据，实际播放和硬件表现需要另做桌面端验收。
+
+上游检查开启 `--strict` 时，退出码 `0` 表示检查完整且没有待处理更新，`1` 表示检查不完整，`2` 表示存在待处理更新。检查不完整时优先返回 `1`。
+
+### 扩展数据与更新
+
+- 启用 SponsorBlock 后，客户端按需刷新镜像。若同时启用带货评论折叠，还会同步商业链接规则。两项缓存有效期均为 24 小时。评论匹配在本地 Worker 中执行。
+- CDN 目录自动同步默认关闭。启用后，启动时会检查本地目录，超过 7 天再同步。设置页可以随时手动刷新。
+- 开启观看历史时，SSN 扫描结果在应用本地保存 7 天。删除视频历史会清除对应扫描结果，清空历史或关闭历史记录会清除全部扫描缓存。
+- 自定义模型镜像下载必须匹配内置或官方发布的 SHA-256。旧版镜像安装若无法核实，文件会保留，需重新下载安装才能加载。手动导入本地模型时请自行确认来源可信。
 
 ## 架构概览
 

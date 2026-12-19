@@ -50,6 +50,7 @@ export const BSB_OTA_PRIMARY_ENDPOINT = 'https://bsb.prts.cc/api/ota'
 export const BSB_OTA_FALLBACK_ENDPOINT = 'https://raw.githubusercontent.com/HSSkyBoy/BiliFlashDrop/master/ota/sponsorRegex.json'
 
 const MIRROR_SYNC_TIMEOUT_MS = 8000
+const SYNC_RETRY_MS = 5 * 60 * 1000
 
 let configuredBaseUrl = DEFAULT_BSB_URL
 /** @type {number | null} */
@@ -393,11 +394,13 @@ export function createBsbServerRouter(config = {}) {
       })()
 
       inFlight.set(cacheKey, pending)
-      pending.finally(() => {
+      const clearPending = () => {
         if (inFlight.get(cacheKey) === pending) {
           inFlight.delete(cacheKey)
         }
-      })
+      }
+      // Keep the original rejection for callers without creating a rejected finally promise.
+      pending.then(clearPending, clearPending)
     }
 
     return raceWithAbort(pending, options.signal)
@@ -499,6 +502,34 @@ function writeBsbStorageJson(key, value) {
   }
 }
 
+function isFresh(timestamp, ttl, now = Date.now()) {
+  return Number.isFinite(timestamp) && now >= timestamp && now - timestamp < ttl
+}
+
+// Share a single refresh across all cards/comments, including when storage is disabled.
+function createRefreshTask(sync, ttl) {
+  let pending = null
+  let result = null
+  let lastAttempt = null
+  return (force = false) => {
+    if (pending) { return pending }
+    if (!force && result && (result.ok ? isFresh(result.syncedAt, ttl) : isFresh(lastAttempt, SYNC_RETRY_MS))) {
+      return Promise.resolve(result)
+    }
+    lastAttempt = Date.now()
+    pending = sync({ force }).then((value) => {
+      result = value
+      return value
+    }).finally(() => {
+      pending = null
+    })
+    return pending
+  }
+}
+
+export const ensureBsbMirrors = createRefreshTask(refreshBsbMirrorNodes, BSB_MIRROR_NODES_TTL_MS)
+export const ensureBsbSponsorRules = createRefreshTask(syncBsbOtaSponsorRegex, BSB_OTA_REGEX_TTL_MS)
+
 function parsePrimaryMirrorPayload(payload) {
   const rawNodes = Array.isArray(payload?.nodes) ? payload.nodes : []
   const primaries = []
@@ -555,6 +586,7 @@ async function fetchJsonWithTimeout(url, { fetchImpl = globalThis.fetch, timeout
   try {
     const response = await fetchImpl(url, {
       method: 'GET',
+      credentials: 'omit',
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     })
@@ -575,13 +607,11 @@ async function fetchJsonWithTimeout(url, { fetchImpl = globalThis.fetch, timeout
 // Hydrate dynamic fallback nodes from persisted localStorage on startup (0 network cost).
 ;(function hydratePersistedMirrorNodes() {
   const stored = readBsbStorageJson(BSB_MIRROR_NODES_STORAGE_KEY)
-  if (!stored || !Array.isArray(stored.nodes)) { return }
+  if (!Array.isArray(stored?.nodes) || !isFresh(stored.syncedAt, BSB_MIRROR_NODES_TTL_MS)) { return }
   const valid = stored.nodes.map(validateHttpsBsbOrigin).filter(Boolean)
   if (valid.length > 0) {
     bsbRouter.setDynamicFallbackNodes(valid)
-    mirrorNodesSyncedAt = typeof stored.syncedAt === 'number' && Number.isFinite(stored.syncedAt)
-      ? stored.syncedAt
-      : null
+    mirrorNodesSyncedAt = stored.syncedAt
     mirrorNodesSource = typeof stored.source === 'string' && stored.source
       ? stored.source
       : 'cache'
@@ -617,14 +647,17 @@ export async function refreshBsbMirrorNodes({
 } = {}) {
   const currentTime = now()
 
+  if (mirrorNodesSyncedAt != null && !isFresh(mirrorNodesSyncedAt, BSB_MIRROR_NODES_TTL_MS, currentTime)) {
+    bsbRouter.setDynamicFallbackNodes(BSB_FALLBACK_NODES)
+    mirrorNodesSyncedAt = null
+    mirrorNodesSource = 'builtin'
+  }
   if (!force) {
     const cached = readBsbStorageJson(BSB_MIRROR_NODES_STORAGE_KEY)
     if (
       cached &&
       Array.isArray(cached.nodes) &&
-      typeof cached.syncedAt === 'number' &&
-      currentTime - cached.syncedAt >= 0 &&
-      currentTime - cached.syncedAt < BSB_MIRROR_NODES_TTL_MS
+      isFresh(cached.syncedAt, BSB_MIRROR_NODES_TTL_MS, currentTime)
     ) {
       const validCached = cached.nodes.map(validateHttpsBsbOrigin).filter(Boolean)
       if (validCached.length > 0) {
@@ -741,12 +774,12 @@ function sanitizeOtaSponsorRules(rawRules) {
   if (!Array.isArray(rawRules)) { return [] }
   const out = []
   const seenIds = new Set()
-  for (const item of rawRules) {
+  for (const item of rawRules.slice(0, 128)) {
     if (!item || typeof item !== 'object') { continue }
     const id = typeof item.id === 'string' ? item.id.trim() : ''
     const pattern = typeof item.pattern === 'string' ? item.pattern : ''
-    if (!id || !pattern || seenIds.has(id)) { continue }
-    // Validate regex compiles safely before accepting
+    if (!id || !pattern || pattern.length > 2048 || seenIds.has(id)) { continue }
+    // Check syntax only. Actual matching runs in a time-limited Worker.
     try {
       // eslint-disable-next-line no-new
       new RegExp(pattern, 'i')
@@ -835,9 +868,7 @@ export async function syncBsbOtaSponsorRegex({
     !force &&
     cached &&
     cachedRules.length > 0 &&
-    typeof cached.syncedAt === 'number' &&
-    currentTime - cached.syncedAt >= 0 &&
-    currentTime - cached.syncedAt < BSB_OTA_REGEX_TTL_MS
+    isFresh(cached.syncedAt, BSB_OTA_REGEX_TTL_MS, currentTime)
   ) {
     compiledOtaSponsorRules = compileOtaRules(cachedRules)
     return {
@@ -937,13 +968,13 @@ export function getCachedBsbOtaSponsorRegex() {
 /**
  * Check whether a comment or description string matches any enabled cached OTA sponsor regex rule.
  * @param {string | null | undefined} text
+ * @param {ReturnType<typeof getCachedBsbOtaSponsorRegex>} [rules]
  * @returns {{ matched: boolean, ruleId: string | null }}
  */
-export function matchesBsbOtaSponsorRegex(text) {
+export function matchesBsbOtaSponsorRegex(text, rules = getCachedBsbOtaSponsorRegex()) {
   if (typeof text !== 'string' || !text.trim()) {
     return { matched: false, ruleId: null }
   }
-  const rules = getCachedBsbOtaSponsorRegex()
   for (const rule of rules) {
     if (rule.regex.test(text)) {
       return { matched: true, ruleId: rule.id }
@@ -1112,6 +1143,7 @@ export async function fetchBsbSegments(videoId, cid = null, options = {}) {
   }
 
   const router = options.router || bsbRouter
+  if (router === bsbRouter) { ensureBsbMirrors().catch(console.warn) }
   const hashPrefix = await getVideoHashPrefix(cleanVideoId)
 
   try {
@@ -1170,6 +1202,7 @@ export async function fetchBsbVideoLabel(videoId, options = {}) {
   }
 
   const router = options.router || bsbRouter
+  if (router === bsbRouter) { ensureBsbMirrors().catch(console.warn) }
   const hashPrefix = await getVideoHashPrefix(cleanVideoId)
 
   let bucket

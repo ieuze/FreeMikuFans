@@ -1,4 +1,8 @@
 Settings:
+  Model Manager:
+    Import Files: 匯入 ZIP 或檔案
+    Import Folder: 匯入資料夾
+    Unsupported Release: '目前的用戶端不支援版本 {version}。'
   CdnAccelerator:
     Section Title: CDN 加速
     Description: 即時監測 Bilibili 影片分片吞吐速率，僅在卡頓或頻寬不足時智慧競速切換至更快的 UPOS 鏡像節點，不影響海外節點正常播放。
@@ -66,7 +70,6 @@ Settings:
     Downloading: 下載中...
     Verifying: 正在校驗 SHA-256...
     Extracting: 正在解壓縮引擎檔案...
-    Import Local: 匯入本機 ZIP / 資料夾
     Delete Engine: 刪除引擎
     Custom Mirror Placeholder: 選填自訂引擎鏡像 URL（https://...）
     Download Success: Framegen 引擎安裝成功

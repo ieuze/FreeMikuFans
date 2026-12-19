@@ -333,13 +333,19 @@ export function createSponsorRulesController(callbacks = {}) {
   /** @type {Set<string>} */
   const seekEnteredUuids = new Set()
   /** @type {Set<string>} */
+  const guardedSkipUuids = new Set()
+  // A seek can trigger the download of another six-minute danmaku page.
+  // Its first segment may continue the same jump on a later timeupdate.
+  /** @type {{ startTime: number, endTime: number, needsGuard: boolean } | null} */
+  let autoSkipChain = null
+  /** @type {Set<string>} */
   const reviewProtectedUntilExitUuids = new Set()
   /** @type {Map<string, { uuid: string, startTime: number, endTime: number }>} */
   const activeReviews = new Map()
 
-  /** @type {{ segment: NormalizedSegment, targetRate: number, originalRate: number, userOverrodeRate: boolean } | null} */
+  /** @type {{ segment: NormalizedSegment, targetRate: number, originalRate: number } | null} */
   let activeFastForward = null
-  /** @type {{ segment: NormalizedSegment, originalMuted: boolean, userOverrodeMute: boolean } | null} */
+  /** @type {{ segment: NormalizedSegment, originalMuted: boolean } | null} */
   let activeMute = null
   /** @type {NormalizedSegment | null} */
   let activePrompt = null
@@ -412,7 +418,7 @@ export function createSponsorRulesController(callbacks = {}) {
     }
     const prev = activeFastForward
     activeFastForward = null
-    if (shouldApply && !prev.userOverrodeRate) {
+    if (shouldApply) {
       applyPlaybackRate(prev.originalRate, false, null)
     }
   }
@@ -423,12 +429,13 @@ export function createSponsorRulesController(callbacks = {}) {
     }
     const prev = activeMute
     activeMute = null
-    if (shouldApply && !prev.userOverrodeMute) {
+    if (shouldApply) {
       applyMuted(prev.originalMuted, false, null)
     }
   }
 
   function performInternalSeek(targetTime, meta) {
+    if (meta.reason !== 'autoSkip') { autoSkipChain = null }
     internalSeekTarget = targetTime
     pendingUserSeekTarget = null
     callbacks.onSeek?.(targetTime, meta)
@@ -477,6 +484,26 @@ export function createSponsorRulesController(callbacks = {}) {
    */
   function setSegments(nextSegments) {
     segments = Array.isArray(nextSegments) ? nextSegments.slice() : []
+    // The player stops sending time updates once the last segment disappears.
+    // Reconcile active effects here, including when settings change the action.
+    const retained = previous => segments.some(seg =>
+      seg.uuid === previous.uuid &&
+      seg.actionType === previous.actionType &&
+      seg.skipMode === previous.skipMode &&
+      seg.startTime === previous.startTime &&
+      seg.endTime === previous.endTime)
+    if (activeFastForward && !retained(activeFastForward.segment)) {
+      restoreFastForward()
+    }
+    if (activeMute && !retained(activeMute.segment)) {
+      restoreMute()
+    }
+    if (activePrompt && !retained(activePrompt)) {
+      activePrompt = null
+    }
+    if (activePoi && !retained(activePoi)) {
+      activePoi = null
+    }
     return emitStateChange()
   }
 
@@ -522,6 +549,8 @@ export function createSponsorRulesController(callbacks = {}) {
     dismissedUuids.clear()
     triggeredOneShotUuids.clear()
     seekEnteredUuids.clear()
+    guardedSkipUuids.clear()
+    autoSkipChain = null
     reviewProtectedUntilExitUuids.clear()
     activeReviews.clear()
     activePrompt = null
@@ -547,6 +576,7 @@ export function createSponsorRulesController(callbacks = {}) {
     if (internalSeekTarget !== null && Math.abs(target - internalSeekTarget) <= 0.75) {
       return
     }
+    autoSkipChain = null
     pendingUserSeekTarget = target
     if (!config.skipOnSeek) {
       for (const seg of segments) {
@@ -570,8 +600,8 @@ export function createSponsorRulesController(callbacks = {}) {
       return
     }
     if (Math.abs(Number(newRate) - activeFastForward.targetRate) > 0.05) {
-      activeFastForward.userOverrodeRate = true
-      activeFastForward = null
+      reviewProtectedUntilExitUuids.add(activeFastForward.segment.uuid)
+      restoreFastForward(false)
       emitStateChange()
     }
   }
@@ -585,8 +615,8 @@ export function createSponsorRulesController(callbacks = {}) {
       return
     }
     if (Boolean(isMuted) !== true) {
-      activeMute.userOverrodeMute = true
-      activeMute = null
+      reviewProtectedUntilExitUuids.add(activeMute.segment.uuid)
+      restoreMute(false)
       emitStateChange()
     }
   }
@@ -612,6 +642,7 @@ export function createSponsorRulesController(callbacks = {}) {
       : (Number(callbacks.getDuration?.()) || config.durationSec || 0)
 
     if (!config.enabled || opts.ended) {
+      autoSkipChain = null
       restoreFastForward(true)
       restoreMute(true)
       activePrompt = null
@@ -636,6 +667,12 @@ export function createSponsorRulesController(callbacks = {}) {
       ))
     )
     pendingUserSeekTarget = null
+
+    if (autoSkipChain && (jumpedByUser ||
+      nowTime > autoSkipChain.endTime + SEEK_JUMP_FORWARD_THRESHOLD_SEC ||
+      nowTime < autoSkipChain.endTime - SEEK_JUMP_BACKWARD_THRESHOLD_SEC)) {
+      autoSkipChain = null
+    }
 
     if (jumpedByUser && !config.skipOnSeek) {
       for (const seg of segments) {
@@ -689,7 +726,7 @@ export function createSponsorRulesController(callbacks = {}) {
 
     // 2. Evaluate auto-skip segments (chaining adjacent/overlapping intervals within 150ms)
     const eligibleAutoSkip = segments.filter((seg) => {
-      if (resolveEffectiveMode(seg) !== 'autoSkip') {
+      if (resolveEffectiveMode(seg) !== 'autoSkip' || guardedSkipUuids.has(seg.uuid)) {
         return false
       }
       if (unskippedUuids.has(seg.uuid) || dismissedUuids.has(seg.uuid)) {
@@ -725,12 +762,25 @@ export function createSponsorRulesController(callbacks = {}) {
 
     if (autoSkipBatch.length > 0 && mergedEnd > nowTime) {
       const nearVideoEnd = duration > 0 && Math.abs(duration - nowTime) < END_OF_VIDEO_GUARD_SEC
-      if (!nearVideoEnd) {
-        let targetTime = mergedEnd
-        if (duration > 0 && (targetTime > duration || Math.abs(duration - targetTime) < END_OF_VIDEO_GUARD_SEC)) {
-          targetTime = duration
-        }
+      const targetTime = duration > 0 && mergedEnd > duration - END_OF_VIDEO_GUARD_SEC ? duration : mergedEnd
 
+      // Include a newly loaded continuation at the previous landing point.
+      const batchStart = autoSkipBatch[0].startTime
+      const previous = autoSkipChain && batchStart <= autoSkipChain.endTime + ADJACENT_MERGE_GAP_SEC
+        ? autoSkipChain
+        : null
+      const startTime = Math.min(previous?.startTime ?? batchStart, batchStart)
+      const needsGuard = previous?.needsGuard ||
+        autoSkipBatch.some(seg => seg.source === 'flashDrop' || seg.source === 'sponsorSkipper')
+
+      // All links stay manual even after the first prompt is accepted or dismissed.
+      const guardBatch = needsGuard && duration > 0 && targetTime - startTime >= duration * FULL_VIDEO_GUARDRAIL_RATIO
+      if (guardBatch) {
+        for (const seg of autoSkipBatch) {
+          guardedSkipUuids.add(seg.uuid)
+        }
+      } else if (!nearVideoEnd) {
+        autoSkipChain = { startTime, endTime: targetTime, needsGuard }
         for (const seg of autoSkipBatch) {
           if (seg.oneShot) {
             triggeredOneShotUuids.add(seg.uuid)
@@ -790,8 +840,7 @@ export function createSponsorRulesController(callbacks = {}) {
         activeFastForward = {
           segment: activeFastForwardSeg,
           targetRate,
-          originalRate: currentRate,
-          userOverrodeRate: false
+          originalRate: currentRate
         }
         applyPlaybackRate(targetRate, true, activeFastForwardSeg)
       } else if (activeFastForward.segment.uuid !== activeFastForwardSeg.uuid) {
@@ -823,8 +872,7 @@ export function createSponsorRulesController(callbacks = {}) {
         const currentMuted = Boolean(opts.muted ?? callbacks.getMuted?.() ?? false)
         activeMute = {
           segment: activeMuteSeg,
-          originalMuted: currentMuted,
-          userOverrodeMute: false
+          originalMuted: currentMuted
         }
         if (!currentMuted) {
           applyMuted(true, true, activeMuteSeg)
@@ -848,7 +896,7 @@ export function createSponsorRulesController(callbacks = {}) {
         return false
       }
       const mode = resolveEffectiveMode(seg)
-      if (mode === 'promptToSkip') {
+      if (mode === 'promptToSkip' || (mode === 'autoSkip' && guardedSkipUuids.has(seg.uuid))) {
         return true
       }
       if (!config.skipOnSeek && seekEnteredUuids.has(seg.uuid) && (mode === 'autoSkip' || mode === 'fastForward')) {

@@ -16,6 +16,7 @@ export {
   KNOWN_P2P_SUFFIXES,
   MCDN_PROXY_HOST,
   UPOS_HOSTS,
+  catalogEvents,
   cleanHost,
   describeCdnHost,
   getCdnCatalog,
@@ -24,6 +25,7 @@ export {
   isValidHostname,
   resetCdnCatalogOverride,
   saveCdnCatalogOverride,
+  syncCdnCatalog,
 } from './catalog.js'
 
 export {

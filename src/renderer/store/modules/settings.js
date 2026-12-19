@@ -4,6 +4,7 @@ import { MAIN_PROFILE_ID, SyncEvents } from '../../../constants'
 import { DBSettingHandlers } from '../../../datastores/handlers/index'
 import { setUserSessdata } from '../../helpers/api/bilibili'
 import { DEFAULT_BSB_URL, isLegacyDeadBsbUrl, setConfiguredBsbUrl } from '../../helpers/sponsorblock.js'
+import { clearSponsorSkipperCache, pruneSponsorSkipperCache } from '../../helpers/sponsorskippernet/index.js'
 import {
   extensionNonTransferableSettings,
   extensionSettingsSideEffects,
@@ -359,6 +360,12 @@ const state = {
 
 const sideEffectHandlers = {
   ...extensionSettingsSideEffects,
+  rememberHistory: (_, enabled) => {
+    if (process.env.IS_ELECTRON) {
+      const cleanup = enabled ? pruneSponsorSkipperCache() : clearSponsorSkipperCache()
+      cleanup.catch(err => console.warn('Could not clean up local scan results', err))
+    }
+  },
   bilibiliSessdata: (_, value) => {
     setUserSessdata(value)
   },
@@ -588,6 +595,7 @@ const customActions = {
 
           case SyncEvents.GENERAL.OVERWRITE: {
             const byId = {}
+            clearSponsorSkipperCache()
             data.forEach(video => {
               byId[video.videoId] = video
             })
@@ -607,10 +615,12 @@ const customActions = {
             break
 
           case SyncEvents.GENERAL.DELETE:
+            clearSponsorSkipperCache(data)
             commit('removeFromHistoryCacheById', data)
             break
 
           case SyncEvents.GENERAL.DELETE_ALL:
+            clearSponsorSkipperCache()
             commit('setHistoryCacheSorted', [])
             commit('setHistoryCacheById', {})
             break

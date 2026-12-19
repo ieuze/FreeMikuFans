@@ -429,7 +429,7 @@ export default defineConfig([
     }
   },
   {
-    files: ['_scripts/**/*.mjs'],
+    files: ['_scripts/**/*.mjs', 'tests/sprint/*.mjs'],
     languageOptions: {
       globals: globals.node,
       ecmaVersion: 'latest',

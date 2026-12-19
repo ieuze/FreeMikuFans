@@ -665,6 +665,7 @@ function runApp() {
     ])
 
     const exposedMediaCdnHeaders = [
+      'content-range',
       'eo-cache-status',
       'x-cache',
       'x-cache-status',
@@ -2474,12 +2475,17 @@ function runApp() {
 
     await Promise.allSettled([
       baseHandlers.compactAllDatastores(),
+      // Keep only the application origin's IndexedDB (the local SSN result cache).
+      // Cookies, service workers and other browsing data are still cleared for all origins.
+      session.defaultSession.clearData({
+        dataTypes: ['indexedDB'],
+        excludeOrigins: [ROOT_APP_URL]
+      }),
       session.defaultSession.clearStorageData({
         storages: [
           'appcache',
           'cookies',
           'filesystem',
-          'indexdb',
           'websql',
           'serviceworkers',
           'cachestorage'

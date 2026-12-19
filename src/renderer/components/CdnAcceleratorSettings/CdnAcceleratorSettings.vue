@@ -92,6 +92,12 @@
           </span>
         </p>
 
+        <FtToggleSwitch
+          v-if="USING_ELECTRON"
+          :label="t('Settings.CdnAccelerator.Auto Sync Catalog')"
+          :default-value="store.getters.getCdnAccelAutoSyncCatalog"
+          @change="store.dispatch('updateCdnAccelAutoSyncCatalog', $event)"
+        />
         <div
           v-if="USING_ELECTRON"
           class="actionsRow"
@@ -200,7 +206,7 @@
 
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import FtSettingsSection from '../FtSettingsSection/FtSettingsSection.vue'
@@ -213,13 +219,14 @@ import FtFlexBox from '../ft-flex-box/ft-flex-box.vue'
 import store from '../../store/index'
 import { copyToClipboard, showToast } from '../../helpers/utils'
 import {
+  catalogEvents,
   clearLearnedHistory,
   getCdnCatalog,
   getFixedNodeChoices,
   getLearnedHosts,
   getSanitizedDiagnostics,
   resetCdnCatalogOverride,
-  saveCdnCatalogOverride
+  syncCdnCatalog
 } from '../../helpers/cdnAccelerator/index.js'
 
 const { t } = useI18n()
@@ -317,18 +324,10 @@ async function handleSyncCatalog() {
 
   isSyncingCatalog.value = true
   try {
-    const result = await window.ftElectron.cdnAccelSyncCatalog()
-    if (result?.ok && result.catalog) {
-      saveCdnCatalogOverride(result)
-      refreshCatalogAndHistory()
-      showToast(t('Settings.CdnAccelerator.Sync Success', {
-        version: result.version || catalogVersionText.value
-      }))
-    } else {
-      showToast(t('Settings.CdnAccelerator.Sync Failed', {
-        error: result?.error || 'Unknown error'
-      }))
-    }
+    const result = await syncCdnCatalog({ force: true })
+    showToast(t('Settings.CdnAccelerator.Sync Success', {
+      version: result.version || catalogVersionText.value
+    }))
   } catch (err) {
     showToast(t('Settings.CdnAccelerator.Sync Failed', {
       error: err?.message || String(err)
@@ -372,8 +371,10 @@ async function handleCopyDiagnostics() {
 }
 
 onMounted(() => {
+  catalogEvents.addEventListener('change', refreshCatalogAndHistory)
   refreshCatalogAndHistory()
 })
+onBeforeUnmount(() => catalogEvents.removeEventListener('change', refreshCatalogAndHistory))
 
 /** @param {string} value */
 function handleUpdateMode(value) {

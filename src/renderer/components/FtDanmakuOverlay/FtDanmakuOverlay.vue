@@ -88,6 +88,7 @@ const danmakuArea = computed(() => {
 const danmakuHideScroll = computed(() => Boolean(store.getters.getDanmakuHideScroll))
 const danmakuHideTop = computed(() => Boolean(store.getters.getDanmakuHideTop))
 const danmakuHideBottom = computed(() => Boolean(store.getters.getDanmakuHideBottom))
+const needsSegments = computed(() => props.enabled || store.getters.getUseDanmakuFlashDrop)
 
 /** @type {import('vue').ComputedRef<Array<{ type: 'regex', regex: RegExp } | { type: 'text', value: string }>>} */
 const blockKeywordMatchers = computed(() => {
@@ -247,7 +248,7 @@ function isSegmentLoaded(segmentIndex) {
  * @param {number} timeSec
  */
 function checkSegmentNeeded(timeSec) {
-  if (!Number.isFinite(timeSec) || props.totalSegments <= 1) { return }
+  if (!needsSegments.value || !Number.isFinite(timeSec) || props.totalSegments < 1) { return }
 
   const safeTime = Math.max(0, timeSec)
   const currentSeg = Math.floor(safeTime / SEGMENT_DURATION_SECONDS) + 1
@@ -594,8 +595,6 @@ function tick(nowMs) {
   lastFrameMs = nowMs
   lastVideoTime = currentTime
 
-  checkSegmentNeeded(currentTime)
-
   // Advance and prune active items
   const remainingActive = []
   for (let i = 0; i < activeItems.length; i++) {
@@ -669,7 +668,7 @@ function pruneUnloadedRequestedSegments() {
 }
 
 function handlePlay() {
-  if (!props.enabled) { return }
+  if (!needsSegments.value) { return }
   const videoEl = props.videoElement
   if (videoEl) {
     lastVideoTime = videoEl.currentTime
@@ -677,6 +676,13 @@ function handlePlay() {
     checkSegmentNeeded(videoEl.currentTime)
   }
   startLoop()
+}
+
+// FlashDrop also needs upcoming comments while the rendering loop is stopped.
+function handleTimeUpdate() {
+  if (props.videoElement) {
+    checkSegmentNeeded(props.videoElement.currentTime)
+  }
 }
 
 function handlePause() {
@@ -713,6 +719,7 @@ function detachVideoListeners(videoEl) {
   if (!videoEl) { return }
   videoEl.removeEventListener('play', handlePlay)
   videoEl.removeEventListener('playing', handlePlay)
+  videoEl.removeEventListener('timeupdate', handleTimeUpdate)
   videoEl.removeEventListener('pause', handlePause)
   videoEl.removeEventListener('ended', handleEnded)
   videoEl.removeEventListener('seeking', handleSeeking)
@@ -726,6 +733,7 @@ function attachVideoListeners(videoEl) {
   if (!videoEl) { return }
   videoEl.addEventListener('play', handlePlay)
   videoEl.addEventListener('playing', handlePlay)
+  videoEl.addEventListener('timeupdate', handleTimeUpdate)
   videoEl.addEventListener('pause', handlePause)
   videoEl.addEventListener('ended', handleEnded)
   videoEl.addEventListener('seeking', handleSeeking)
@@ -748,6 +756,8 @@ watch(() => props.videoElement, (newEl, oldEl) => {
     attachVideoListeners(newEl)
   }
 })
+
+watch(needsSegments, handleTimeUpdate)
 
 watch(() => props.enabled, (isEnabled) => {
   if (!isEnabled) {

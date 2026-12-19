@@ -229,6 +229,7 @@ import store from '../../store/index'
 
 import { copyToClipboard, formatNumber, getRelativeTimeFromDate, isNumberRounded, showToast } from '../../helpers/utils'
 import { getBilibiliCommentReplies, resizeBiliImage } from '../../helpers/api/bilibili'
+import { checkSponsorLink } from '../../helpers/sponsorLinks.js'
 
 const { t } = useI18n()
 
@@ -322,9 +323,18 @@ const hideCommentGoodsLinks = computed(() => {
 
 const revealGoodsLinkComment = ref(false)
 
-const hasGoodsLink = computed(() => {
-  return props.comment.hasGoodsLink === true
-})
+const matchedSponsorLink = ref(false)
+const hasGoodsLink = computed(() => props.comment.hasGoodsLink === true || matchedSponsorLink.value)
+
+watch(() => hideCommentGoodsLinks.value && store.getters.getUseSponsorBlock &&
+  !props.comment.hasGoodsLink && props.comment.linkText, async (text, _, onCleanup) => {
+  matchedSponsorLink.value = false
+  if (!text) { return }
+  let active = true
+  onCleanup(() => { active = false })
+  const matched = await checkSponsorLink(text)
+  if (active) { matchedSponsorLink.value = matched }
+}, { immediate: true })
 
 const isGoodsLinkCollapsed = computed(() => {
   return hideCommentGoodsLinks.value && hasGoodsLink.value && !revealGoodsLinkComment.value
@@ -410,6 +420,7 @@ function normalizeReplyForView(reply) {
     isHearted: Boolean(reply.isHearted),
     isOwner: Boolean(reply.isOwner || (props.channelId && authorId === String(props.channelId))),
     hasGoodsLink: Boolean(reply.hasGoodsLink),
+    linkText: reply.linkText,
     numReplies: 0,
     replies: [],
   }

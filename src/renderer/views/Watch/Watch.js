@@ -744,7 +744,7 @@ export default defineComponent({
       }
 
       // Immediate: Initial Danmaku segment 1
-      if (aid && cid) {
+      if (aid && cid && (this.$store.getters.getDanmakuEnabled || this.$store.getters.getUseDanmakuFlashDrop)) {
         this.loadDanmakuSegment(generation, aid, cid, 1)
       }
 

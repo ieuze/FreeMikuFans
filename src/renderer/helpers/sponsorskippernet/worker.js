@@ -72,7 +72,6 @@ let activeBackend = 'unknown'
 let webGpuRuntimeFailed = false
 
 let inferenceQueue = Promise.resolve()
-const cancelledJobs = new Set()
 const jobAbortControllers = new Map()
 const jobStates = new Map()
 
@@ -921,9 +920,8 @@ function handleStartJob(msg) {
     otherThreshold = 0.65,
   } = msg
 
-  cancelledJobs.delete(jobId)
-  const ctrl = new AbortController()
-  jobAbortControllers.set(jobId, ctrl)
+  // The caller can cancel while a previous job still owns the inference queue.
+  if (!jobAbortControllers.has(jobId)) return
 
   const initialBins = Math.max(
     SPONSOR_V2_HZ * 60,
@@ -967,7 +965,7 @@ async function handleEncodeSlice(msg) {
 
   const job = jobStates.get(jobId)
   const ctrl = jobAbortControllers.get(jobId)
-  if (!job || !ctrl || cancelledJobs.has(jobId) || ctrl.signal.aborted) {
+  if (!job || !ctrl || ctrl.signal.aborted) {
     self.postMessage({
       type: 'slice-done',
       jobId,
@@ -1040,7 +1038,7 @@ async function handleEncodeSlice(msg) {
     const localAcCounts = new Float32Array(localLen)
 
     for (let chunkIdx = 0; chunkIdx < subChunks.length; chunkIdx++) {
-      if (cancelledJobs.has(jobId) || ctrl.signal.aborted) {
+      if (ctrl.signal.aborted) {
         self.postMessage({
           type: 'slice-done',
           jobId,
@@ -1109,7 +1107,7 @@ async function handleEncodeSlice(msg) {
       }
     }
 
-    if (cancelledJobs.has(jobId) || ctrl.signal.aborted) {
+    if (ctrl.signal.aborted) {
       self.postMessage({
         type: 'slice-done',
         jobId,
@@ -1165,7 +1163,7 @@ async function handleEncodeSlice(msg) {
       segments = await predictOnIsland(job, island.start, island.end, false, ctrl.signal)
     }
 
-    if (cancelledJobs.has(jobId) || ctrl.signal.aborted) {
+    if (ctrl.signal.aborted) {
       self.postMessage({
         type: 'slice-done',
         jobId,
@@ -1233,7 +1231,7 @@ async function handleFinishJob(msg) {
   const job = jobStates.get(jobId)
   const ctrl = jobAbortControllers.get(jobId)
 
-  if (!job || !ctrl || cancelledJobs.has(jobId) || ctrl.signal.aborted) {
+  if (!job || !ctrl || ctrl.signal.aborted) {
     cleanupJob(jobId)
     self.postMessage({
       type: 'job-done',
@@ -1254,12 +1252,12 @@ async function handleFinishJob(msg) {
     let finalSegments = []
     if (job.scannedRanges.length > 0) {
       for (const island of job.scannedRanges) {
-        if (cancelledJobs.has(jobId) || ctrl.signal.aborted) break
+        if (ctrl.signal.aborted) break
         finalSegments = await predictOnIsland(job, island.start, island.end, true, ctrl.signal)
       }
     }
 
-    if (cancelledJobs.has(jobId) || ctrl.signal.aborted) {
+    if (ctrl.signal.aborted) {
       cleanupJob(jobId)
       self.postMessage({
         type: 'job-done',
@@ -1329,8 +1327,7 @@ function cleanupJob(jobId) {
  * Release all cached ONNX sessions and buffers.
  */
 async function handleDispose() {
-  for (const jobId of jobStates.keys()) {
-    cancelledJobs.add(jobId)
+  for (const jobId of jobAbortControllers.keys()) {
     cleanupJob(jobId)
   }
   await safeReleaseSession(encoderSession)
@@ -1356,6 +1353,7 @@ self.addEventListener('message', (event) => {
       enqueueTask(() => handleInit(msg))
       break
     case 'start-job':
+      jobAbortControllers.set(msg.jobId, new AbortController())
       enqueueTask(async () => handleStartJob(msg))
       break
     case 'encode-slice':
@@ -1365,7 +1363,6 @@ self.addEventListener('message', (event) => {
       enqueueTask(() => handleFinishJob(msg))
       break
     case 'cancel-job':
-      cancelledJobs.add(msg.jobId)
       cleanupJob(msg.jobId)
       break
     case 'dispose':
