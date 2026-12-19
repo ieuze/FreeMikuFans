@@ -6,6 +6,7 @@ allowBuilds:
   electron: true # Download the Electron binary during install
   electron-winstaller: false # We build NSIS installers on Windows, not squirrel ones
   lefthook: true # Installing git hooks
+  protobufjs: false # Transitive dep of onnxruntime-web; postinstall only logs versionScheme warnings
   unrs-resolver: false # Works around an npm specific optional dependencies bug, so we don't need it with pnpm
 
 overrides:

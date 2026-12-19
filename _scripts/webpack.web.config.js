@@ -20,20 +20,21 @@ const ORT_RUNTIME_FILES = [
   'ort-wasm-simd-threaded.jspi.wasm',
 ]
 
+function resolveOrtDistDir() {
+  const entryDir = path.dirname(require.resolve('onnxruntime-web'))
+  return path.basename(entryDir) === 'dist' ? entryDir : path.join(entryDir, 'dist')
+}
+
 function getOrtCopyPatterns() {
-  try {
-    const ortDistDir = path.join(path.dirname(require.resolve('onnxruntime-web/package.json')), 'dist')
-    return [
-      {
-        context: ortDistDir,
-        from: ORT_RUNTIME_FILES,
-        to: 'static/ort',
-        info: { minimized: true }
-      }
-    ]
-  } catch {
-    return []
-  }
+  const ortDistDir = resolveOrtDistDir()
+  return [
+    {
+      context: ortDistDir,
+      from: ORT_RUNTIME_FILES,
+      to: 'static/ort',
+      info: { minimized: true }
+    }
+  ]
 }
 
 /** @type {import('webpack').Configuration} */

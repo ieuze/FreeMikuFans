@@ -3476,6 +3476,13 @@ function handleError(error, context, details) {
     return
   }
 
+  if (
+    ignoreErrors &&
+    (error.code === ErrorCode.OPERATION_ABORTED || error.code === ErrorCode.LOAD_INTERRUPTED)
+  ) {
+    return
+  }
+
   logShakaError(error, context, props.videoId, details)
 
   if (

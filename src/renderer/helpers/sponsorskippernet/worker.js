@@ -120,6 +120,9 @@ async function ensureOrtLoaded(rawBaseUrl) {
           throw new Error(`Invalid ONNX Runtime module exported from ${candidate.file}`)
         }
 
+        if (runtime.env) {
+          runtime.env.logLevel = 'error'
+        }
         if (runtime.env?.wasm) {
           if (candidate.isJspi) {
             runtime.env.wasm.wasmPaths = {
@@ -203,6 +206,7 @@ async function createSessionWithFallback(modelBytes, preference, label) {
   if (preference === 'wasm') {
     const session = await runtime.InferenceSession.create(modelBytes, {
       executionProviders: ['wasm'],
+      logSeverityLevel: 3,
     })
     return { session, backend: 'wasm' }
   }
@@ -214,6 +218,7 @@ async function createSessionWithFallback(modelBytes, preference, label) {
     }
     const session = await runtime.InferenceSession.create(modelBytes, {
       executionProviders: ['webgpu'],
+      logSeverityLevel: 3,
     })
     return { session, backend: 'webgpu' }
   }
@@ -224,6 +229,7 @@ async function createSessionWithFallback(modelBytes, preference, label) {
     try {
       const session = await runtime.InferenceSession.create(modelBytes, {
         executionProviders: ['webgpu'],
+        logSeverityLevel: 3,
       })
       return { session, backend: 'webgpu' }
     } catch (err) {
@@ -244,6 +250,7 @@ async function createSessionWithFallback(modelBytes, preference, label) {
   try {
     const session = await runtime.InferenceSession.create(modelBytes, {
       executionProviders: ['wasm'],
+      logSeverityLevel: 3,
     })
     return { session, backend: 'wasm' }
   } catch (wasmErr) {
