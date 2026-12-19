@@ -1,6 +1,7 @@
 import shaka from 'shaka-player'
 import i18n from '../../i18n/index'
-import { sponsorBlockSkipSegments } from '../sponsorblock'
+import store from '../../store/index'
+import { fetchBsbSegments, getCategoryRecordKey } from '../sponsorblock.js'
 import { KeyboardShortcuts } from '../../../constants.js'
 
 /** @typedef {import('../sponsorblock').SponsorBlockCategory} SponsorBlockCategory */
@@ -81,11 +82,24 @@ export function logShakaError(error, context, videoId, details) {
 
 /**
  * @param {string} videoId
- * @param {SponsorBlockCategory[]} categories
+ * @param {SponsorBlockCategory[] | null} categories
  * @param {number | string | null} [cid]
+ * @param {{
+ *   baseUrl?: string,
+ *   actionTypes?: string[] | null,
+ *   skipCache?: boolean,
+ *   signal?: AbortSignal
+ * }} [options]
  */
-export async function getSponsorBlockSegments(videoId, categories, cid = null) {
-  const segments = await sponsorBlockSkipSegments(videoId, categories, cid)
+export async function getSponsorBlockSegments(videoId, categories, cid = null, options = {}) {
+  const baseUrl = options.baseUrl ?? store.getters.getSponsorBlockUrl
+  const segments = await fetchBsbSegments(videoId, cid, {
+    baseUrl,
+    categories,
+    actionTypes: options.actionTypes,
+    skipCache: options.skipCache,
+    signal: options.signal
+  })
 
   if (segments.length === 0) {
     return {
@@ -94,20 +108,44 @@ export async function getSponsorBlockSegments(videoId, categories, cid = null) {
     }
   }
 
-  const averageDuration = segments.reduce((accumulator, segment) => {
-    return accumulator + segment.videoDuration
-  }, 0) / segments.length
+  let durationSum = 0
+  let durationCount = 0
+  for (const segment of segments) {
+    if (segment.videoDuration > 0) {
+      durationSum += segment.videoDuration
+      durationCount++
+    }
+  }
+  const averageDuration = durationCount > 0 ? durationSum / durationCount : 0
 
-  const mappedSegments = segments.map(({ category, segment: [startTime, endTime], UUID }) => {
+  const mappedSegments = segments.map(({
+    uuid,
+    category,
+    categoryKey,
+    actionType,
+    startTime,
+    endTime,
+    description,
+    votes,
+    locked,
+    videoDuration
+  }) => {
     return {
-      uuid: UUID,
+      uuid,
       category,
+      categoryKey: categoryKey || getCategoryRecordKey(category),
+      actionType: actionType || 'skip',
+      source: 'bsb',
       startTime,
-      endTime
+      endTime,
+      description: description || '',
+      votes: Number(votes) || 0,
+      locked: Number(locked) || 0,
+      videoDuration: Number(videoDuration) || 0
     }
   })
 
-  mappedSegments.sort((a, b) => a.startTime - b.startTime)
+  mappedSegments.sort((a, b) => (a.startTime - b.startTime) || (a.endTime - b.endTime))
 
   return {
     segments: mappedSegments,
@@ -116,16 +154,21 @@ export async function getSponsorBlockSegments(videoId, categories, cid = null) {
 }
 
 /**
- * @param {SponsorBlockCategory} category
+ * @param {SponsorBlockCategory | string} category
  */
 export function translateSponsorBlockCategory(category) {
-  switch (category) {
+  const normalized = typeof category === 'string' && category.startsWith('aigc_')
+    ? 'aigc'
+    : category
+
+  switch (normalized) {
     case 'sponsor':
       return i18n.global.t('Video.Sponsor Block category.sponsor')
     case 'intro':
       return i18n.global.t('Video.Sponsor Block category.intro')
     case 'outro':
       return i18n.global.t('Video.Sponsor Block category.outro')
+    case 'preview':
     case 'recap':
       return i18n.global.t('Video.Sponsor Block category.recap')
     case 'selfpromo':
@@ -136,6 +179,20 @@ export function translateSponsorBlockCategory(category) {
       return i18n.global.t('Video.Sponsor Block category.music offtopic')
     case 'filler':
       return i18n.global.t('Video.Sponsor Block category.filler')
+    case 'poi_highlight':
+      return i18n.global.t('Video.Sponsor Block category.poi_highlight')
+    case 'padding':
+      return i18n.global.t('Video.Sponsor Block category.padding')
+    case 'jumpscare':
+      return i18n.global.t('Video.Sponsor Block category.jumpscare')
+    case 'exclusive_access':
+      return i18n.global.t('Video.Sponsor Block category.exclusive_access')
+    case 'aigc':
+      return i18n.global.t('Video.Sponsor Block category.aigc')
+    case 'flash_drop':
+      return i18n.global.t('Video.Sponsor Block category.flash_drop')
+    case 'uploader_intro':
+      return i18n.global.t('Video.Sponsor Block category.uploader_intro')
     default:
       console.error(`Unknown translation for SponsorBlock category ${category}`)
       return category
