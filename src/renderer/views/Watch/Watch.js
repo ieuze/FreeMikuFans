@@ -1,8 +1,8 @@
 import { defineComponent } from 'vue'
-import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { mapActions, mapMutations } from 'vuex'
 import shaka from 'shaka-player'
 import { useI18n } from 'vue-i18n'
+import { KeyboardShortcuts } from '../../../constants'
 
 import FtLoader from '../../components/FtLoader/FtLoader.vue'
 import FtShakaVideoPlayer from '../../components/FtShakaVideoPlayer/FtShakaVideoPlayer.vue'
@@ -18,7 +18,6 @@ import {
   buildChaptersVttFile,
   copyToClipboard,
   formatDurationAsTimestamp,
-  throttle,
   showToast
 } from '../../helpers/utils'
 import {
@@ -149,6 +148,9 @@ export default defineComponent({
 
       isReloadingView: false,
       pendingReload: false,
+      autoReloadAttempted: false,
+      /** @type {boolean|null} */
+      autoplayOnReload: null,
       loadGeneration: 0,
       attemptedFormats: new Set(),
       deferredSecondaryTimer: null,
@@ -292,9 +294,12 @@ export default defineComponent({
     this.currentPlaybackRate = this.$store.getters.getDefaultPlayback
   },
   mounted: function () {
+    document.addEventListener('keydown', this.handleReloadShortcut)
     this.onMountedDependOnLocalStateLoading()
   },
   beforeUnmount: function () {
+    document.removeEventListener('keydown', this.handleReloadShortcut)
+    this.loadGeneration++
     this.clearDeferredSecondaryTimer()
   },
   methods: {
@@ -323,9 +328,10 @@ export default defineComponent({
       this.deferredSecondaryCallback = null
     },
 
-    async reloadView() {
+    async reloadView(reloadCurrent = false) {
       if (this.isReloadingView) {
         this.pendingReload = true
+        this.loadGeneration++
         return
       }
 
@@ -354,14 +360,21 @@ export default defineComponent({
           await this.destroyPlayer()
         }
 
+        // Consume any navigation during teardown here. The prefetch is used
+        // only if it matches the latest route, and the player is destroyed once.
+        const keepPlayback = reloadCurrent && !this.pendingReload
+        this.pendingReload = false
         this.syncRouteVideoAndPage()
         this.resetVideoState()
 
         this.firstLoad = true
-        this.videoPlayerLoaded = false
-        this.activeFormat = this.defaultVideoFormat
-
-        this.checkIfTimestamp()
+        if (!keepPlayback) {
+          this.autoReloadAttempted = false
+          this.autoplayOnReload = null
+          this.videoPlayerLoaded = false
+          this.activeFormat = this.defaultVideoFormat
+          this.checkIfTimestamp()
+        }
         this.checkIfPlaylist()
         this.setViewingModeOnRouteChange()
 
@@ -1279,37 +1292,42 @@ export default defineComponent({
      * @param {import('shaka-player/dist/shaka-player.ui').default.util.Error} error
      */
     handlePlayerError: function (error) {
+      if (this.isReloadingView || this.isLoading) { return }
+
       const { Code } = shaka.util.Error
+      const expired = this.streamingDataExpiryDate && new Date() > this.streamingDataExpiryDate
+      const forbidden = error.code === Code.BAD_HTTP_STATUS && error.data[1] === 403
+      const expiredLegacy = error.code === Code.VIDEO_ERROR && this.activeFormat === 'legacy' && expired
+
+      // A new manifest can load successfully before its first segment fails.
+      // Only navigation resets the retry budget, never the player's loaded event.
+      if (forbidden || expiredLegacy) {
+        if (!this.autoReloadAttempted) {
+          this.autoReloadAttempted = true
+          return this.reloadCurrentVideo()
+        }
+
+        this.captureReloadState()
+        this.handleWatchProgressAutoSaveWhenProgressEnabled()
+        if (expired) {
+          const code = forbidden ? 'BAD_HTTP_STATUS: 403' : 'VIDEO_ERROR'
+          this.errorMessage = `[${code}] Stream session expired. Press F5 to reload this video.`
+          this.customErrorIcon = ['fas', 'clock']
+        } else {
+          this.errorMessage = '[BAD_HTTP_STATUS: 403] Access denied by Bilibili CDN. Press F5 to reload this video.'
+        }
+        return
+      }
 
       if (error.code === Code.HTTP_ERROR) {
         if (error.data[1]?.message === 'Failed to fetch' && !navigator.onLine) {
           return
         }
-      } else if (error.code === Code.BAD_HTTP_STATUS) {
-        switch (error.data[1]) {
-          case 429:
-            this.handleWatchProgressAutoSaveWhenProgressEnabled()
-            this.errorMessage = '[BAD_HTTP_STATUS: 429] Ratelimited'
-            return
-          case 403:
-            this.handleWatchProgressAutoSaveWhenProgressEnabled()
-
-            if (this.streamingDataExpiryDate && new Date() > this.streamingDataExpiryDate) {
-              this.errorMessage = '[BAD_HTTP_STATUS: 403] Stream session expired. Please reload this video.'
-              this.customErrorIcon = ['fas', 'clock']
-              return
-            }
-
-            this.errorMessage = '[BAD_HTTP_STATUS: 403] Access denied by Bilibili CDN. Please reload this video.'
-            return
-        }
-      } else if (error.code === Code.VIDEO_ERROR) {
-        if (this.activeFormat === 'legacy' && this.streamingDataExpiryDate && new Date() > this.streamingDataExpiryDate) {
-          this.handleWatchProgressAutoSaveWhenProgressEnabled()
-          this.errorMessage = '[VIDEO_ERROR] Stream session expired. Please reload this video.'
-          this.customErrorIcon = ['fas', 'clock']
-          return
-        }
+      } else if (error.code === Code.BAD_HTTP_STATUS && error.data[1] === 429) {
+        this.captureReloadState()
+        this.handleWatchProgressAutoSaveWhenProgressEnabled()
+        this.errorMessage = '[BAD_HTTP_STATUS: 429] Ratelimited'
+        return
       }
 
       this.handleActiveFormatUnavailable()
@@ -1422,28 +1440,35 @@ export default defineComponent({
       this.startNextVideoInPip = uiState.startNextVideoInPip
     },
 
-    async saveWatchProgressForReload() {
-      const timestamp = this.getTimestamp()
-      if (timestamp > 0) {
-        try {
-          await this.$router.replace({
-            path: this.$route.path,
-            query: { ...this.$route.query, oneTimeTimestamp: timestamp },
-          })
-        } catch (failure) {
-          if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
-            // Already on route with same timestamp
-          } else {
-            throw failure
-          }
+    captureReloadState() {
+      // The error panel unmounts the player. Keep the last position for F5
+      // even when watch history is disabled or a replacement stream fails.
+      const player = this.$refs.player
+      if (player?.hasLoaded) {
+        const time = player.getCurrentTime()
+        if (Number.isFinite(time) && time >= 0) {
+          this.oneTimeTimestamp = time
         }
+        this.autoplayOnReload = !player.isPaused()
       }
     },
 
-    onManualReloadRequested: throttle(async function () {
-      await this.saveWatchProgressForReload()
-      await this.reloadView()
-    }, 1000),
+    reloadCurrentVideo() {
+      if (this.isLoading || this.isReloadingView) { return }
+      this.captureReloadState()
+      return this.reloadView(true)
+    },
+
+    /** @param {KeyboardEvent} event */
+    handleReloadShortcut(event) {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        event.key.toLowerCase() !== KeyboardShortcuts.VIDEO_PLAYER.GENERAL.RELOAD_VIDEO) { return }
+
+      event.preventDefault()
+      if (!event.repeat) {
+        return this.reloadCurrentVideo()
+      }
+    },
 
     ...mapActions([
       'updateHistory',

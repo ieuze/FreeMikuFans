@@ -167,6 +167,7 @@ const KeyboardShortcuts = {
   },
   VIDEO_PLAYER: {
     GENERAL: {
+      RELOAD_VIDEO: 'f5',
       CAPTIONS: 'c',
       THEATRE_MODE: 't',
       FULLSCREEN: 'f',

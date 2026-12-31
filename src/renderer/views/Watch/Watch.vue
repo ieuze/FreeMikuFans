@@ -22,6 +22,7 @@
           :manifest-mime-type="manifestMimeType"
           :legacy-formats="legacyFormats"
           :start-time="startTimeSeconds"
+          :autoplay-on-reload="autoplayOnReload"
           :captions="captions"
           :storyboard-src="videoStoryboardSrc"
           :format="activeFormat"
@@ -125,7 +126,7 @@
         @change-format="handleFormatChange"
         @pause-player="pausePlayer"
         @save-watched-progress="handleWatchProgressManualSave"
-        @reload-player="onManualReloadRequested"
+        @reload-player="reloadCurrentVideo"
       />
       <watch-video-chapters
         v-if="!hideChapters && !isLoading && videoChapters.length > 0"
