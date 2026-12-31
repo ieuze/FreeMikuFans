@@ -1,13 +1,22 @@
 <template>
   <FtCard
+    ref="playlistPanel"
     class="relative"
     :class="{ isCollapsed }"
   >
+    <!-- announce playlist moves to screen reader users -->
+    <div
+      class="moveAnnouncement"
+      role="status"
+    >
+      {{ moveAnnouncement }}
+    </div>
     <FtLoader
       v-if="isLoading"
     />
     <div
       v-else
+      ref="playlistContent"
     >
       <div class="playlistHeader">
         <h3
@@ -66,7 +75,7 @@
         :class="{ isCollapsed }"
       >
         <label for="playlistProgressBar">
-          {{ currentVideoIndexOneBased }} / {{ playlistVideoCount }}
+          {{ displayedVideoIndex }} / {{ playlistVideoCount }}
         </label>
 
         <!-- eslint-disable vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/click-events-have-key-events -->
@@ -85,7 +94,7 @@
           >
             <div
               class="playlistProgressBarFill"
-              :style="{ width: playlistVideoCount > 0 ? (currentVideoIndexOneBased / playlistVideoCount) * 100 + '%' : '0%' }"
+              :style="{ width: (playlistVideoCount > 0 ? (displayedVideoIndex / playlistVideoCount) * 100 : 0) + '%' }"
             />
             <div
               v-if="showProgressBarPreview"
@@ -162,11 +171,20 @@
         v-show="!isCollapsed"
         ref="playlistItemsWrapper"
         class="playlistItemsWrapper"
+        :class="{ isDragging: !!draggedItem, dragOutside }"
       >
         <FtListVideoNumbered
           v-for="(item, index) in playlistItems"
           :key="item.playlistItemId || (item.page ? `${item.videoId}_p${item.page}` : item.videoId)"
           ref="playlistItem"
+          v-memo="[
+            item, index, dragStartIndexes?.get(item) ?? index, playlistId, playlistType, reversePlaylist, shuffleEnabled, loopEnabled,
+            reversePlaylist ? playlistItems.length : 0,
+            currentVideoIndexZeroBased === index,
+            index < currentVideoIndexZeroBased + 4 && index > currentVideoIndexZeroBased - 4,
+            canReorder, index === playlistItems.length - 1,
+            dragImageReady && draggedItem === item
+          ]"
           class="playlistItem"
           :data="item"
           :playlist-id="itemPlaylistId"
@@ -176,10 +194,19 @@
           :playlist-reverse="reversePlaylist"
           :playlist-shuffle="shuffleEnabled"
           :playlist-loop="loopEnabled"
-          :video-index="index"
+          :video-index="dragStartIndexes?.get(item) ?? index"
           :is-current-video="currentVideoIndexZeroBased === index"
           appearance="watchPlaylistItem"
+          :data-index="index"
           :initial-visible-state="index < (currentVideoIndexZeroBased + 4) && index > (currentVideoIndexZeroBased - 4)"
+          :whole-row-draggable="canReorder"
+          :can-move-video-up="canReorder && index > 0"
+          :can-move-video-down="canReorder && index < playlistItems.length - 1"
+          :is-video-dragging="dragImageReady && draggedItem === item"
+          :dragged-video="item"
+          @dragstart="startDrag"
+          @move-video-to-the-top="movePlaylistItemToTop"
+          @move-video-to-the-bottom="movePlaylistItemToBottom"
           @pause-player="pausePlayer"
         />
         <p
@@ -194,7 +221,7 @@
 
 <script setup>
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -204,8 +231,9 @@ import FtListVideoNumbered from '../FtListVideoNumbered/FtListVideoNumbered.vue'
 
 import store from '../../store/index'
 import thumbnailPlaceholder from '../../assets/img/thumbnail_placeholder.svg'
+import { usePlaylistDrag } from '../../composables/playlistDrag'
 
-import { copyToClipboard, showToast } from '../../helpers/utils'
+import { copyToClipboard, deepCopy, showToast } from '../../helpers/utils'
 import { getBilibiliSeasonPlaylist, getBilibiliSeriesPlaylist, resizeBiliImage } from '../../helpers/api/bilibili'
 import { getSortedPlaylistItems, SORT_BY_VALUES } from '../../helpers/playlists'
 
@@ -242,7 +270,7 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['pause-player'])
+const emit = defineEmits(['pause-player', 'dragging-change'])
 
 const { locale, t } = useI18n()
 const router = useRouter()
@@ -258,6 +286,9 @@ const playlistTitle = ref('')
 const playlistTotalVideoCount = ref(0)
 const playlistItems = shallowRef([])
 const randomizedPlaylistItems = shallowRef([])
+
+const moveAnnouncement = ref('')
+
 const showProgressBarPreview = ref(false)
 const previewPosition = ref(0)
 const previewVideoIndex = ref(1)
@@ -349,6 +380,36 @@ const playlistPageLinkTo = computed(() => ({
 const userPlaylistSortOrder = computed(() => store.getters.getUserPlaylistSortOrder)
 
 const sortOrder = computed(() => isUserPlaylist.value ? userPlaylistSortOrder.value : SORT_BY_VALUES.Custom)
+const canReorder = computed(() => isUserPlaylist.value && sortOrder.value === SORT_BY_VALUES.Custom &&
+  !shuffleEnabled.value && (!props.watchViewLoading || !!draggedItem.value) && playlistItems.value.length > 1)
+
+const playlistItemsWrapper = useTemplateRef('playlistItemsWrapper')
+const playlistContent = useTemplateRef('playlistContent')
+const playlistPanel = useTemplateRef('playlistPanel')
+const {
+  draggedItem,
+  dragImageReady,
+  dragOutside,
+  startDrag,
+  cancelDrag
+} = usePlaylistDrag({
+  items: playlistItems,
+  listRef: playlistItemsWrapper,
+  contentRef: playlistContent,
+  getPanelBounds: () => playlistPanel.value.getBounds(),
+  canReorder,
+  onMove(items, item, position) {
+    saveOrder(items)
+    announceMove(item, position)
+  },
+  onDraggingChange(dragging) {
+    dragStartIndexes.value = dragging ? new Map(playlistItems.value.map((item, index) => [item, index])) : null
+    emit('dragging-change', dragging)
+  }
+})
+
+const dragStartIndexes = shallowRef(null)
+const displayedVideoIndex = computed(previous => draggedItem.value ? previous : currentVideoIndexOneBased.value)
 
 const previewTransformXPercentage = computed(() => {
   if (windowWidth.value > 1050) {
@@ -394,6 +455,14 @@ watch(selectedUserPlaylistLastUpdatedAt, () => {
   if (selectedUserPlaylist.value) {
     parseUserPlaylist(selectedUserPlaylist.value)
   }
+})
+
+watch(sortOrder, () => {
+  if (selectedUserPlaylist.value) { parseUserPlaylist(selectedUserPlaylist.value) }
+})
+
+watch(canReorder, allowed => {
+  if (!allowed) { cancelDrag() }
 })
 
 watch(() => props.virtualPlaylist, (newVirtual) => {
@@ -446,6 +515,7 @@ watch(isLoading, (newVal, oldVal) => {
 })
 
 watch(() => props.playlistId, (newId, oldId) => {
+  cancelDrag()
   if (newId === oldId) { return }
   if (isVirtualPlaylist.value) { return }
   if (selectedUserPlaylist.value != null) {
@@ -558,6 +628,46 @@ function getCurrentScrollKey() {
   return isBiliPages.value ? `${props.videoId}_p${props.page}` : props.videoId
 }
 
+function movePlaylistItemToTop(videoId, playlistItemId) {
+  movePlaylistItem(videoId, playlistItemId, 'top')
+}
+
+function movePlaylistItemToBottom(videoId, playlistItemId) {
+  movePlaylistItem(videoId, playlistItemId, 'bottom')
+}
+
+function movePlaylistItem(videoId, playlistItemId, position) {
+  cancelDrag()
+
+  const sourceIndex = playlistItems.value.findIndex(item => item.videoId === videoId && item.playlistItemId === playlistItemId)
+  if (sourceIndex < 0) { return }
+
+  const targetIndex = position === 'top' ? 0 : playlistItems.value.length - 1
+
+  if (targetIndex === sourceIndex) { return }
+
+  const items = playlistItems.value.slice()
+  const item = items.splice(sourceIndex, 1)[0]
+  items.splice(targetIndex, 0, item)
+  playlistItems.value = items
+
+  saveOrder(items)
+  announceMove(item, targetIndex + 1)
+}
+
+async function announceMove(item, position) {
+  moveAnnouncement.value = ''
+  await nextTick()
+  moveAnnouncement.value = t('User Playlists.Video Moved', { title: item.title, position, total: playlistItems.value.length })
+}
+
+function saveOrder(items) {
+  store.dispatch('updatePlaylist', deepCopy({
+    ...toRaw(selectedUserPlaylist.value),
+    videos: (reversePlaylist.value ? items.toReversed() : items).map(toRaw)
+  }))
+}
+
 function saveScrollState() {
   if (playlistItemsWrapper.value) {
     savedScrollTop = playlistItemsWrapper.value.scrollTop
@@ -596,6 +706,7 @@ function toggleLoop() {
 }
 
 function toggleShuffle() {
+  cancelDrag()
   if (shuffleEnabled.value) {
     shuffleEnabled.value = false
     showToast(t('Shuffle is now disabled'))
@@ -607,6 +718,7 @@ function toggleShuffle() {
 }
 
 function toggleReversePlaylist() {
+  cancelDrag()
   isLoading.value = true
   showToast(t('The playlist has been reversed'))
 
@@ -796,6 +908,7 @@ async function getPlaylistInformationBilibili() {
 }
 
 function parseUserPlaylist(playlist) {
+  cancelDrag()
   playlistTitle.value = playlist.playlistName
   channelName.value = ''
   channelId.value = ''
@@ -836,8 +949,6 @@ function shufflePlaylistItems() {
   randomizedPlaylistItems.value = items
 }
 
-const playlistItemsWrapper = useTemplateRef('playlistItemsWrapper')
-
 /**
  * @param {number} index
  */
@@ -854,7 +965,7 @@ function scrollToVideo(index) {
 }
 
 function scrollToCurrentVideo() {
-  if (isCollapsed.value) { return }
+  if (isCollapsed.value || draggedItem.value) return
   scrollToVideo(currentVideoIndexZeroBased.value)
 }
 

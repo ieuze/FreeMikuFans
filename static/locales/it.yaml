@@ -196,6 +196,7 @@ User Playlists:
   Move Video to the Top: Sposta il video in alto
   Move Video to the Bottom: Sposta il video in basso
   This playlist is private or does not exist.: Questa playlist è privata o non esiste.
+  Video Moved: '{title} spostato in posizione {position} di {total}.'
 History:
   # On History Page
   History: 'Cronologia'
@@ -278,6 +279,7 @@ Settings:
       Everforest Dark Hard: Foresta sempreverde scura forte
       Everforest Light Hard: Foresta sempreverde chiara forte
       Catppuccin Latte: Cappuccino latte
+      Valyrian: Valyrian
     Main Color Theme:
       Main Color Theme: 'Colore principale del tema'
       Red: 'Rosso'
@@ -1077,7 +1079,6 @@ Age Restricted:
   This video is age restricted: Questo video è soggetto a limiti di età
   This channel is age restricted: Questo canale è soggetto a limiti di età
 Close Banner: Chiudi banner
-checkmark: ✓
 Display Label: '{label}: {value}'
 Moments Ago: pochi istanti fa
 Feed:

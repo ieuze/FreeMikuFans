@@ -292,6 +292,7 @@ const DARK_BASE_THEMES = [
   'everforestDarkLow',
   'gruvboxDark',
   'solarizedDark',
+  'valyrian'
 ]
 
 const UI_SCALE = {

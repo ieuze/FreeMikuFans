@@ -193,6 +193,7 @@ User Playlists:
   Move Video to the Top: Déplacer la vidéo au début
   Move Video to the Bottom: Déplacer la vidéo à la fin
   This playlist is private or does not exist.: Cette playlist est privée ou n’existe pas.
+  Video Moved: '{title} a été déplacé à la position {position} sur {total}.'
 History:
   # On History Page
   History: 'Historique'
@@ -275,6 +276,7 @@ Settings:
       Everforest Dark Hard: Jungle Dur Sombre
       Everforest Dark Medium: Jungle Médian Sombre
       Catppuccin Latte: Latté Catppuccin
+      Valyrian: Valyrien
     Main Color Theme:
       Main Color Theme: 'Couleur principale'
       Red: 'Rouge'
@@ -1080,7 +1082,6 @@ Age Restricted:
 Close Banner: Fermer la bannière
 # French is the only language that should change this (they have a space before the colon)
 Display Label: '{label} : {value}'
-checkmark: ✓
 Feed:
   Feed Last Updated: 'Dernière mise à jour du flux {feedName} : {date}'
   Refresh Feed: Rafraîchir {subscriptionName}
