@@ -1187,7 +1187,6 @@ Feed:
   Feed Last Updated: '{feedName} feed last updated: {date}'
   Refresh Feed: Refresh {subscriptionName}
 Cancel: Cancel
-checkmark: ✓
 Display Label: '{label}: {value}'
 Moments Ago: moments ago
 Keys:

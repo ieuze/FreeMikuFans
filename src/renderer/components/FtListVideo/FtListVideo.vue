@@ -21,6 +21,7 @@
       />
     </div>
     <div
+      ref="thumbnailElement"
       class="videoThumbnail"
       draggable="true"
       @dragstart="onDragStart"
@@ -132,7 +133,7 @@
           @click="toggleQuickBookmarked"
         />
         <FtIconButton
-          v-if="inUserPlaylist && canMoveVideoUp"
+          v-if="inUserPlaylist && canMoveVideoUp && !allowRowDrag"
           :title="t('User Playlists.Move Video Up')"
           :icon="effectiveListTypeIsList ? ['fas', 'arrow-up'] : ['fas', 'arrow-left']"
           class="upArrowIcon"
@@ -141,7 +142,7 @@
           @click="moveVideoUp"
         />
         <FtIconButton
-          v-if="inUserPlaylist && canMoveVideoDown"
+          v-if="inUserPlaylist && canMoveVideoDown && !allowRowDrag"
           :title="t('User Playlists.Move Video Down')"
           :icon="effectiveListTypeIsList ? ['fas', 'arrow-down'] : ['fas', 'arrow-right']"
           class="downArrowIcon"
@@ -279,6 +280,7 @@
       </div>
       <div class="buttonStack">
         <FtIconButton
+          ref="optionsButton"
           class="optionsButton"
           :icon="['fas', 'ellipsis-v']"
           :title="t('Video.More Options')"
@@ -333,6 +335,7 @@ import {
 import thumbnailPlaceholder from '../../assets/img/thumbnail_placeholder.svg'
 
 const props = defineProps({
+  allowRowDrag: { type: Boolean, default: false },
   data: {
     type: Object,
     required: true
@@ -788,6 +791,11 @@ function handleOptionsClick(option) {
       enableSponsorBlockOnChannel(channelName.value, channelId.value)
       break
   }
+
+  if (props.allowRowDrag && (option === 'moveVideoTop' || option === 'moveVideoBottom')) {
+    // wait until Enter has finished being handled before focusing the menu button
+    requestAnimationFrame(() => optionsButton.value?.focus())
+  }
 }
 
 const resolvedThumbnailUrl = computed(() => {
@@ -1223,6 +1231,7 @@ function removeFromPlaylist() {
  * @param {DragEvent} event
  */
 function onDragStart(event) {
+  if (props.allowRowDrag) { return }
   // Prevent drag event except links
   if (event.target.tagName !== 'A') {
     event.preventDefault()
@@ -1232,6 +1241,13 @@ function onDragStart(event) {
 
 parseVideoData()
 watch(() => props.data, parseVideoData)
+
+const optionsButton = useTemplateRef('optionsButton')
+const thumbnailElement = useTemplateRef('thumbnailElement')
+
+defineExpose({
+  getThumbnailBounds: () => thumbnailElement.value?.getBoundingClientRect()
+})
 </script>
 
 <style scoped src="./FtListVideo.scss" lang="scss" />

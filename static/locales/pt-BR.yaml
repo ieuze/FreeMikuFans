@@ -275,6 +275,7 @@ Settings:
       Everforest Light Medium: 'Everforest: Claro Médio'
       Everforest Light Low: 'Everforest: Claro Suave'
       Catppuccin Latte: Catppuccin Latte
+      Valyrian: Valyrian
     Main Color Theme:
       Main Color Theme: 'Cor principal'
       Red: 'Vermelho'
@@ -1075,7 +1076,6 @@ Close Banner: Fechar banner
 Age Restricted:
   This channel is age restricted: Este canal tem restrição de idade
   This video is age restricted: Este vídeo tem restrição de idade
-checkmark: ✓
 Display Label: '{label}: {value}'
 Feed:
   Feed Last Updated: '{feedName}, atualizado em {date}'

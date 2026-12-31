@@ -195,6 +195,7 @@ User Playlists:
   Move Video to the Bottom: Move Video to the Bottom
   Move Video Up: Move Video Up
   Move Video Down: Move Video Down
+  Video Moved: 'Moved {title} to position {position} of {total}.'
   Remove from Playlist: Remove from Playlist
 
   Playlist Name: Playlist Name
@@ -378,6 +379,7 @@ Settings:
       Everforest Light Hard: Everforest Light Hard
       Everforest Light Medium: Everforest Light Medium
       Everforest Light Low: Everforest Light Low
+      Valyrian: Valyrian
     Main Color Theme:
       Main Color Theme: Main Color Theme
       Red: Red
@@ -1340,8 +1342,6 @@ Yes, Delete: Yes, Delete
 Yes, Restart: Yes, Restart
 Yes, Open Link: Yes, Open Link
 Cancel: Cancel
-# symbol used to indicate that an item is correct
-checkmark: ✓
 # French is the only language that should change this (they have a space before the colon)
 Display Label: '{label}: {value}'
 KeyboardShortcutTemplate: '{label} ({shortcut})'
