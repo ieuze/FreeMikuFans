@@ -346,6 +346,10 @@ const props = defineProps({
     type: Number,
     default: null
   },
+  autoplayOnReload: {
+    type: Boolean,
+    default: null
+  },
   captions: {
     type: Array,
     default: () => ([])
@@ -718,7 +722,7 @@ watch(
 
 /** @type {import('vue').ComputedRef<boolean>} */
 const autoplayVideos = computed(() => {
-  return store.getters.getAutoplayVideos
+  return props.autoplayOnReload ?? store.getters.getAutoplayVideos
 })
 
 /** @type {import('vue').ComputedRef<boolean>} */

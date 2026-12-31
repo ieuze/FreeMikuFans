@@ -137,6 +137,7 @@ const localizedShortcutNameToShortcutsMappings = computed(() => {
     [t('KeyboardShortcutPrompt.Refresh'), ['REFRESH']],
     [t('KeyboardShortcutPrompt.Focus Secondary Search'), ['FOCUS_SECONDARY_SEARCH']],
 
+    [t('Video.Reload Page'), ['RELOAD_VIDEO']],
     [t('KeyboardShortcutPrompt.Captions'), ['CAPTIONS']],
     [t('KeyboardShortcutPrompt.Toggle Danmaku'), ['DANMAKU']],
     [t('KeyboardShortcutPrompt.Toggle Framegen'), ['FRAMEGEN']],
