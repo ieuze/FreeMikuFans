@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-19",
+  "updatedAt": "2026-12-31",
   "upstreamBase": {
     "id": "freetube",
     "name": "FreeTube",
@@ -9,7 +9,7 @@
     "branch": "development",
     "trackingMode": "commit",
     "pinnedCommit": "2a2c8cd52e24f98f346d9a872ee64998ac135a80",
-    "localMergeCommit": "56b30da3dd40f3de6bcb7e9eab63c1afa8fa341a",
+    "localMergeCommit": "7e31da133bd811ddead6a19f48a3fc48ecbf5510",
     "pinnedTag": "v0.26.1-beta",
     "license": "AGPL-3.0-or-later",
     "deletedUpstreamPaths": [

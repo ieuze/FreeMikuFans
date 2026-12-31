@@ -209,7 +209,7 @@ it can be safely elided. This looks quite pleasant on this theme. */
   --side-nav-hover-color: #3b4252;
   --side-nav-active-color: #3b4252;
   --search-bar-color: #4b566a;
-  --logo-icon: url('../../_icons/iconNordicLightSmall.svg');
+  --logo-icon: url('../../_icons/iconGraySmall.svg');
 }
 
 .valyrian {
